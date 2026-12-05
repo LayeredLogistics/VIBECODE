@@ -1,0 +1,82 @@
+; ============================================================================
+; Dual-Target PlatformIO Configuration
+; Master HMI: Elecrow CrowPanel Advance 5.0 (ESP32-S3-WROOM-1-N16R8)
+; RF Node:    Heltec V4 R8 (ESP32-S3 + SX1262 LoRa)
+; ============================================================================
+
+[platformio]
+default_envs = crowpanel_5_advance, heltec_v4_r8
+
+; ============================================================================
+; SHARED BASE SETTINGS (Inherited by both nodes)
+; ============================================================================
+[env]
+platform = espressif32
+framework = arduino
+monitor_speed = 115200
+upload_speed = 921600
+
+build_unflags =
+    -std=gnu++11
+
+build_flags =
+    -std=gnu++17
+    -Wall
+    -Wextra
+    -Ishared
+    -DARDUINO_USB_MODE=1
+    -DARDUINO_USB_CDC_ON_BOOT=1
+
+; ============================================================================
+; ENVIRONMENT 1: Elecrow CrowPanel Advance 5.0 (HMI Master)
+; Hardware: ESP32-S3-WROOM-1-N16R8 (16MB QIO Flash, 8MB Octal PSRAM, 800x480 IPS)
+; ============================================================================
+[env:crowpanel_5_advance]
+board = esp32-s3-devkitc-1
+board_build.mcu = esp32s3
+board_build.f_cpu = 240000000L
+board_build.f_flash = 80000000L
+board_build.flash_mode = qio
+board_build.arduino.memory_type = qio_opi
+board_build.partitions = default_16MB.csv
+
+; Compile only crowpanel_5_advance/ + shared/
+build_src_filter =
+    +<../crowpanel_5_advance/src/*>
+    +<../shared/*>
+
+build_flags =
+    ${env.build_flags}
+    -Icrowpanel_5_advance/include
+    -DNODE_ROLE_CROWPANEL=1
+    -DBOARD_HAS_PSRAM
+    -DLV_CONF_INCLUDE_SIMPLE
+
+lib_deps =
+    lvgl/lvgl@^8.4.0
+    lovyan03/LovyanGFX@^1.2.0
+
+; ============================================================================
+; ENVIRONMENT 2: Heltec V4 R8 (LoRa RF & Telemetry Node)
+; Hardware: ESP32-S3 + SX1262 915MHz Transceiver
+; ============================================================================
+[env:heltec_v4_r8]
+board = esp32-s3-devkitc-1
+board_build.mcu = esp32s3
+board_build.f_cpu = 240000000L
+board_build.flash_mode = qio
+board_build.partitions = default_8MB.csv
+
+; Compile only heltec_v4_r8/ + shared/
+build_src_filter =
+    +<../heltec_v4_r8/src/*>
+    +<../shared/*>
+
+build_flags =
+    ${env.build_flags}
+    -Iheltec_v4_r8/include
+    -DNODE_ROLE_HELTEC=1
+    -DRADIOLIB_STATIC_ONLY=1
+
+lib_deps =
+    jgromes/RadioLib@^7.1.2
