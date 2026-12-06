@@ -32,7 +32,7 @@ constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
      "Catch up on local rumors, party deaths, and Gemini bartender banter.",
      RarityTier::kRare, UiColors::kArcane},
     {"WALK OF SHAME", "Strikes: 0", "CURSE", "CLEAN",
-     "No active Hangover, Dunce Cap, or Soul-Debt penalties. Drink responsibly.",
+     "No active Hangover, Dunce Cap, or Soul-Debt penalties.",
      RarityTier::kCommon, UiColors::kBorderIron}
 };
 
@@ -66,7 +66,6 @@ lv_obj_t* makeActionBtn(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_pos(btn, x, y);
     lv_obj_set_size(btn, w, h);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
-
     lv_obj_t* lbl = makeLabel(btn, UiTheme::fontSmall(), UiColors::kTextParchment, labelText);
     lv_obj_center(lbl);
     if (outLabel != nullptr) *outLabel = lbl;
@@ -110,6 +109,7 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
     buildDiagnosticsModal(scr);
     buildCardModal(scr);
     buildEncounterModal(scr);
+    buildShameModal(scr);
 
     initialized_ = true;
     applyModeVisuals();
@@ -120,6 +120,7 @@ void UiShell::setMode(ShellMode mode) {
     if (!initialized_) return;
     closeCardModal();
     closeEncounterModal();
+    closeShameModal();
     mode_         = mode;
     selectedSlot_ = -1;
     applyModeVisuals();
@@ -157,29 +158,24 @@ void UiShell::setAvailableAp(uint8_t availableAp) {
 }
 
 void UiShell::setDungeonRoomBadge(const char* text) {
-    if (initialized_ && lblHudRoom_ != nullptr && text != nullptr) {
-        lv_label_set_text(lblHudRoom_, text);
-    }
+    if (initialized_ && lblHudRoom_ != nullptr && text != nullptr) lv_label_set_text(lblHudRoom_, text);
 }
 
 void UiShell::setDungeonAction(const char* label, bool isAleStop) {
     if (!initialized_ || btnDungeonAction_ == nullptr || lblDungeonAction_ == nullptr) return;
     lv_label_set_text(lblDungeonAction_, (label != nullptr) ? label : "END TURN");
-    lv_obj_set_style_bg_color(
-        btnDungeonAction_,
-        lv_color_hex(isAleStop ? UiColors::kBrassDark : UiColors::kBgPanel),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_border_color(
-        btnDungeonAction_,
-        lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kBorderBrass),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_text_color(
-        lblDungeonAction_,
-        lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kTextParchment),
-        LV_PART_MAIN
-    );
+    lv_obj_set_style_bg_color(btnDungeonAction_, lv_color_hex(isAleStop ? UiColors::kBrassDark : UiColors::kBgPanel), LV_PART_MAIN);
+    lv_obj_set_style_border_color(btnDungeonAction_, lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kBorderBrass), LV_PART_MAIN);
+    lv_obj_set_style_text_color(lblDungeonAction_, lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kTextParchment), LV_PART_MAIN);
+}
+
+void UiShell::setWalkOfShameStatus(uint8_t strikes, const char* subtitle,
+                                   const char* badge, const char* inspectText) {
+    shameStrikes_ = strikes;
+    if (subtitle != nullptr)    std::snprintf(shameSub_, sizeof(shameSub_), "%s", subtitle);
+    if (badge != nullptr)       std::snprintf(shameBadge_, sizeof(shameBadge_), "%s", badge);
+    if (inspectText != nullptr) std::snprintf(shameInspect_, sizeof(shameInspect_), "%s", inspectText);
+    if (initialized_ && mode_ == ShellMode::kTavern) refreshDockCards();
 }
 
 void UiShell::animateCardPlay(uint8_t slotIdx, bool autoRedraw) {
@@ -196,11 +192,7 @@ void UiShell::animateCardDiscard(uint8_t slotIdx, bool autoRedraw) {
 
 void UiShell::updateTopBar(const TopBarState& state) {
     if (!initialized_) return;
-    lv_obj_set_style_text_color(
-        lblRoleSeat_,
-        lv_color_hex(state.isMaster ? UiColors::kGold : UiColors::kTextParchment),
-        LV_PART_MAIN
-    );
+    lv_obj_set_style_text_color(lblRoleSeat_, lv_color_hex(state.isMaster ? UiColors::kGold : UiColors::kTextParchment), LV_PART_MAIN);
     lv_label_set_text_fmt(lblRoleSeat_, "%s S%u | %s",
                           state.isMaster ? "MASTER" : "PLAYER",
                           static_cast<unsigned>(state.seatId), state.heroName);
@@ -210,18 +202,13 @@ void UiShell::updateTopBar(const TopBarState& state) {
                           static_cast<unsigned long>(state.gold));
     if (lblMute_ != nullptr) {
         lv_label_set_text(lblMute_, state.muted ? "MUTED" : "AUDIO");
-        lv_obj_set_style_text_color(
-            lblMute_, lv_color_hex(state.muted ? UiColors::kCrimson : UiColors::kTextParchment),
-            LV_PART_MAIN
-        );
+        lv_obj_set_style_text_color(lblMute_, lv_color_hex(state.muted ? UiColors::kCrimson : UiColors::kTextParchment), LV_PART_MAIN);
     }
 }
 
 void UiShell::updateClockText(const char* clockText, bool warning) {
     if (!initialized_ || lblClock_ == nullptr || clockText == nullptr) return;
-    lv_obj_set_style_text_color(
-        lblClock_, lv_color_hex(warning ? UiColors::kCrimson : UiColors::kGold), LV_PART_MAIN
-    );
+    lv_obj_set_style_text_color(lblClock_, lv_color_hex(warning ? UiColors::kCrimson : UiColors::kGold), LV_PART_MAIN);
     lv_label_set_text(lblClock_, clockText);
 }
 
@@ -253,19 +240,18 @@ void UiShell::setInspectorText(const char* title, const char* body) {
     if (!initialized_) return;
     if (title != nullptr) {
         if (lblInspectorTitle_ != nullptr) lv_label_set_text(lblInspectorTitle_, title);
-        if (lblHudToastTitle_ != nullptr) lv_label_set_text(lblHudToastTitle_, title);
+        if (lblHudToastTitle_ != nullptr)  lv_label_set_text(lblHudToastTitle_, title);
     }
     if (body != nullptr) {
         if (lblInspectorBody_ != nullptr) lv_label_set_text(lblInspectorBody_, body);
-        if (lblHudToastBody_ != nullptr) lv_label_set_text(lblHudToastBody_, body);
+        if (lblHudToastBody_ != nullptr)  lv_label_set_text(lblHudToastBody_, body);
     }
 }
 
 void UiShell::openDiagnostics(bool open) {
     if (!initialized_ || diagBackdrop_ == nullptr) return;
     if (open) {
-        closeCardModal();
-        closeEncounterModal();
+        closeCardModal(); closeEncounterModal(); closeShameModal();
         lv_obj_clear_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(diagBackdrop_);
     } else {
@@ -274,8 +260,7 @@ void UiShell::openDiagnostics(bool open) {
 }
 
 bool UiShell::isDiagnosticsOpen() const {
-    return initialized_ && diagBackdrop_ != nullptr &&
-           !lv_obj_has_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    return initialized_ && diagBackdrop_ != nullptr && !lv_obj_has_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void UiShell::openCardModal(uint8_t slotIdx) {
@@ -288,16 +273,13 @@ void UiShell::openCardModal(uint8_t slotIdx) {
 
     lv_obj_set_style_border_color(cardModalBox_, UiTheme::rarityColor(card->rarity), LV_PART_MAIN);
     lv_label_set_text(lblCardTitle_, card->name);
-    lv_obj_set_style_text_color(
-        lblCardMeta_, lv_color_hex(CardWidget::kindAccentHex(card->kind)), LV_PART_MAIN
-    );
+    lv_obj_set_style_text_color(lblCardMeta_, lv_color_hex(CardWidget::kindAccentHex(card->kind)), LV_PART_MAIN);
     lv_label_set_text_fmt(lblCardMeta_, "%s  |  %s",
                           CardWidget::rarityName(card->rarity), CardWidget::kindName(card->kind));
     lv_label_set_text_fmt(lblCardStats_, "COST: %u AP   |   POW: %u   |   RNG: %u%s%s",
                           static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
                           static_cast<unsigned>(card->range),
-                          card->knockback ? "   |   PUSH" : "",
-                          card->aoe ? "   |   AOE" : "");
+                          card->knockback ? "   |   PUSH" : "", card->aoe ? "   |   AOE" : "");
     lv_label_set_text(lblCardDesc_, card->description);
 
     if (card->kind == CardKind::kCurse) lv_label_set_text(lblCardPlay_, "CURSED");
@@ -313,22 +295,17 @@ void UiShell::openCardModal(uint8_t slotIdx) {
 }
 
 void UiShell::closeCardModal() {
-    modalSlot_     = -1;
-    modalPlayable_ = false;
+    modalSlot_ = -1; modalPlayable_ = false;
     if (initialized_ && cardBackdrop_ != nullptr) lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool UiShell::isCardModalOpen() const {
-    return initialized_ && cardBackdrop_ != nullptr &&
-           !lv_obj_has_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    return initialized_ && cardBackdrop_ != nullptr && !lv_obj_has_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
-void UiShell::openEncounterModal(const EncounterDef& enc,
-                                 const uint8_t choiceOrder[3],
-                                 int8_t classBonus) {
+void UiShell::openEncounterModal(const EncounterDef& enc, const uint8_t choiceOrder[3], int8_t classBonus) {
     if (!initialized_ || encBackdrop_ == nullptr) return;
-    closeCardModal();
-    openDiagnostics(false);
+    closeCardModal(); closeShameModal(); openDiagnostics(false);
 
     lv_label_set_text(lblEncTitle_, enc.title);
     lv_label_set_text_fmt(lblEncBonus_, "d20 %+d", static_cast<int>(classBonus));
@@ -337,36 +314,25 @@ void UiShell::openEncounterModal(const EncounterDef& enc,
     lv_obj_set_pos(lblEncBody_, 0, 52);
 
     for (uint8_t i = 0; i < 3; ++i) {
-        const uint8_t mapped = (choiceOrder != nullptr && choiceOrder[i] < kEncounterChoiceCount)
-                                   ? choiceOrder[i]
-                                   : i;
+        const uint8_t mapped = (choiceOrder != nullptr && choiceOrder[i] < kEncounterChoiceCount) ? choiceOrder[i] : i;
         lv_label_set_text(lblEncChoice_[i], enc.choices[mapped].label);
         lv_obj_clear_flag(btnEncChoice_[i], LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_add_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
-
     lv_obj_clear_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(encBackdrop_);
 }
 
 void UiShell::showEncounterOutcome(const EncounterOutcome& outcome) {
     if (!initialized_ || encBackdrop_ == nullptr) return;
-
     if (outcome.dc > 0U) {
-        lv_label_set_text_fmt(
-            lblEncRoll_, "ROLLED %u %+d = %d  |  %s",
-            static_cast<unsigned>(outcome.rawRoll), static_cast<int>(outcome.bonus),
-            static_cast<int>(outcome.totalRoll),
-            outcome.success ? "SUCCESS!" : "FAIL!"
-        );
+        lv_label_set_text_fmt(lblEncRoll_, "ROLLED %u %+d = %d  |  %s",
+                              static_cast<unsigned>(outcome.rawRoll), static_cast<int>(outcome.bonus),
+                              static_cast<int>(outcome.totalRoll), outcome.success ? "SUCCESS!" : "FAIL!");
     } else {
         lv_label_set_text(lblEncRoll_, "NO ROLL NEEDED");
     }
-    lv_obj_set_style_text_color(
-        lblEncRoll_,
-        lv_color_hex(outcome.success ? UiColors::kEmerald : UiColors::kCrimson),
-        LV_PART_MAIN
-    );
+    lv_obj_set_style_text_color(lblEncRoll_, lv_color_hex(outcome.success ? UiColors::kEmerald : UiColors::kCrimson), LV_PART_MAIN);
     lv_obj_clear_flag(lblEncRoll_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_pos(lblEncBody_, 0, 82);
     lv_label_set_text(lblEncBody_, outcome.summary);
@@ -380,8 +346,38 @@ void UiShell::closeEncounterModal() {
 }
 
 bool UiShell::isEncounterModalOpen() const {
-    return initialized_ && encBackdrop_ != nullptr &&
-           !lv_obj_has_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    return initialized_ && encBackdrop_ != nullptr && !lv_obj_has_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UiShell::openShameModal(const char* headline, const char* body, uint32_t penanceCost, bool canAfford) {
+    if (!initialized_ || shameBackdrop_ == nullptr) return;
+    closeCardModal(); closeEncounterModal(); openDiagnostics(false);
+
+    shameCanAfford_ = (penanceCost > 0U) && canAfford;
+    lv_label_set_text(lblShameTitle_, (headline != nullptr) ? headline : "WALK OF SHAME");
+    lv_label_set_text(lblShameBody_, (body != nullptr) ? body : "");
+
+    if (penanceCost > 0U) {
+        lv_label_set_text_fmt(lblShamePay_, "PAY BAIL (%luG)", static_cast<unsigned long>(penanceCost));
+        lv_obj_set_style_opa(btnShamePay_, shameCanAfford_ ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
+        if (shameCanAfford_) lv_obj_add_flag(btnShamePay_, LV_OBJ_FLAG_CLICKABLE);
+        else lv_obj_clear_flag(btnShamePay_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(btnShamePay_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(btnShamePay_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_clear_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(shameBackdrop_);
+}
+
+void UiShell::closeShameModal() {
+    shameCanAfford_ = false;
+    if (initialized_ && shameBackdrop_ != nullptr) lv_obj_add_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+bool UiShell::isShameModalOpen() const {
+    return initialized_ && shameBackdrop_ != nullptr && !lv_obj_has_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 lv_obj_t* UiShell::stageContainer() const { return stageViewport_; }
@@ -390,21 +386,16 @@ void UiShell::buildTopBar(lv_obj_t* scr) {
     topBar_      = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kTopBarH, UiTheme::topBarStyle());
     lblRoleSeat_ = makeLabel(topBar_, UiTheme::fontSmall(), UiColors::kTextParchment, "PLAYER S1");
     lv_obj_align(lblRoleSeat_, LV_ALIGN_LEFT_MID, 0, 0);
-
-    lblVitals_ = makeLabel(topBar_, UiTheme::fontSmall(), UiColors::kArcane, "HP 24/24 | AP 6/6 | 50G");
+    lblVitals_   = makeLabel(topBar_, UiTheme::fontSmall(), UiColors::kArcane, "HP 24/24 | AP 6/6 | 50G");
     lv_obj_align(lblVitals_, LV_ALIGN_CENTER, 28, 0);
-
-    lblClock_ = makeLabel(topBar_, UiTheme::fontSmall(), UiColors::kGold, "--:--:--");
+    lblClock_    = makeLabel(topBar_, UiTheme::fontSmall(), UiColors::kGold, "--:--:--");
     lv_obj_align(lblClock_, LV_ALIGN_RIGHT_MID, 0, 0);
 }
 
 void UiShell::buildStage(lv_obj_t* scr) {
-    stage_ = makeStaticBox(
-        scr, 0, UiLayout::kTopBarH, UiLayout::kStageW, UiLayout::kStageH, UiTheme::stageStyle()
-    );
+    stage_ = makeStaticBox(scr, 0, UiLayout::kTopBarH, UiLayout::kStageW, UiLayout::kStageH, UiTheme::stageStyle());
     lblStageBanner_ = makeLabel(stage_, UiTheme::fontLarge(), UiColors::kGold, "");
     lv_obj_set_pos(lblStageBanner_, 0, 0);
-
     lblStageSub_ = makeLabel(stage_, UiTheme::fontSmall(), UiColors::kTextMuted, "");
     lv_obj_set_pos(lblStageSub_, 0, 28);
 
@@ -425,9 +416,7 @@ void UiShell::buildStage(lv_obj_t* scr) {
     lv_label_set_long_mode(lblStageInfo_, LV_LABEL_LONG_WRAP);
     lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_MID, 0, 14);
 
-    btnNextClass_ = makeActionBtn(
-        stageViewport_, 0, 0, 220, 58, UiTheme::btnSlateStyle(), "NEXT CLASS >", nullptr
-    );
+    btnNextClass_ = makeActionBtn(stageViewport_, 0, 0, 220, 58, UiTheme::btnSlateStyle(), "NEXT CLASS >", nullptr);
     lv_obj_align(btnNextClass_, LV_ALIGN_BOTTOM_MID, 0, -12);
     lv_obj_add_event_cb(btnNextClass_, onCycleClassEvent, LV_EVENT_CLICKED, this);
 }
@@ -451,9 +440,7 @@ void UiShell::buildDungeonHud() {
     lv_obj_set_size(lblHudToastBody_, 234, 36);
     lv_label_set_long_mode(lblHudToastBody_, LV_LABEL_LONG_WRAP);
 
-    btnDungeonAction_ = makeActionBtn(
-        stage_, 0, 0, 128, 56, UiTheme::btnSlateStyle(), "END TURN", &lblDungeonAction_
-    );
+    btnDungeonAction_ = makeActionBtn(stage_, 0, 0, 128, 56, UiTheme::btnSlateStyle(), "END TURN", &lblDungeonAction_);
     lv_obj_align(btnDungeonAction_, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_event_cb(btnDungeonAction_, onDungeonActionEvent, LV_EVENT_CLICKED, this);
 
@@ -463,10 +450,7 @@ void UiShell::buildDungeonHud() {
 }
 
 void UiShell::buildRightPanel(lv_obj_t* scr) {
-    rightPanel_ = makeStaticBox(
-        scr, UiLayout::kStageW, UiLayout::kTopBarH,
-        UiLayout::kRightPanelW, UiLayout::kRightPanelH, UiTheme::sidePanelStyle()
-    );
+    rightPanel_ = makeStaticBox(scr, UiLayout::kStageW, UiLayout::kTopBarH, UiLayout::kRightPanelW, UiLayout::kRightPanelH, UiTheme::sidePanelStyle());
     lblInspectorTitle_ = makeLabel(rightPanel_, UiTheme::fontMedium(), UiColors::kGold, "");
     lv_obj_set_pos(lblInspectorTitle_, 0, 0);
     lv_obj_set_width(lblInspectorTitle_, 220);
@@ -476,150 +460,110 @@ void UiShell::buildRightPanel(lv_obj_t* scr) {
     lv_obj_set_size(lblInspectorBody_, 220, 132);
     lv_label_set_long_mode(lblInspectorBody_, LV_LABEL_LONG_WRAP);
 
-    btnModeToggle_ = makeActionBtn(
-        rightPanel_, 0, 166, 220, 58, UiTheme::btnBrassStyle(), "DELVE FLOOR 1", &lblModeToggle_
-    );
+    btnModeToggle_ = makeActionBtn(rightPanel_, 0, 166, 220, 58, UiTheme::btnBrassStyle(), "DELVE FLOOR 1", &lblModeToggle_);
     lv_obj_add_event_cb(btnModeToggle_, onModeBtnEvent, LV_EVENT_CLICKED, this);
 
-    btnMute_ = makeActionBtn(
-        rightPanel_, 0, 234, 106, 58, UiTheme::btnSlateStyle(), "AUDIO", &lblMute_
-    );
+    btnMute_ = makeActionBtn(rightPanel_, 0, 234, 106, 58, UiTheme::btnSlateStyle(), "AUDIO", &lblMute_);
     lv_obj_add_event_cb(btnMute_, onMuteBtnEvent, LV_EVENT_CLICKED, this);
 
-    btnDiag_ = makeActionBtn(
-        rightPanel_, 114, 234, 106, 58, UiTheme::btnSlateStyle(), "SYS", nullptr
-    );
+    btnDiag_ = makeActionBtn(rightPanel_, 114, 234, 106, 58, UiTheme::btnSlateStyle(), "SYS", nullptr);
     lv_obj_add_event_cb(btnDiag_, onDiagOpenEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildBottomDock(lv_obj_t* scr) {
-    bottomDock_ = makeStaticBox(
-        scr, 0, UiLayout::kTopBarH + UiLayout::kStageH,
-        UiLayout::kScreenW, UiLayout::kBottomDockH, UiTheme::bottomDockStyle()
-    );
+    bottomDock_ = makeStaticBox(scr, 0, UiLayout::kTopBarH + UiLayout::kStageH, UiLayout::kScreenW, UiLayout::kBottomDockH, UiTheme::bottomDockStyle());
     lv_obj_add_flag(bottomDock_, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
-        const lv_coord_t x = UiLayout::kCardGap +
-                             static_cast<lv_coord_t>(i) * (UiLayout::kCardW + UiLayout::kCardGap);
+        const lv_coord_t x = UiLayout::kCardGap + static_cast<lv_coord_t>(i) * (UiLayout::kCardW + UiLayout::kCardGap);
         dockCards_[i].create(bottomDock_, i, x, 8, onDockCardTapped, this);
     }
 }
 
 void UiShell::buildDiagnosticsModal(lv_obj_t* scr) {
-    diagBackdrop_ = makeStaticBox(
-        scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()
-    );
+    diagBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
     lv_obj_add_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
-
     lv_obj_t* box = lv_obj_create(diagBackdrop_);
-    lv_obj_remove_style_all(box);
-    lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
-    lv_obj_set_size(box, 680, 340);
-    lv_obj_center(box);
-    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_style_all(box); lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(box, 680, 340); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* title = makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "HARDWARE DIAGNOSTICS");
-    lv_obj_set_pos(title, 0, 0);
-
+    makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "HARDWARE DIAGNOSTICS");
     lblDiagBody_ = makeLabel(box, UiTheme::fontSmall(), UiColors::kTextParchment, "Collecting...");
-    lv_obj_set_pos(lblDiagBody_, 0, 38);
-    lv_obj_set_size(lblDiagBody_, 644, 180);
+    lv_obj_set_pos(lblDiagBody_, 0, 38); lv_obj_set_size(lblDiagBody_, 644, 180);
     lv_label_set_long_mode(lblDiagBody_, LV_LABEL_LONG_WRAP);
 
-    lv_obj_t* btnAudio = makeActionBtn(box, 0, 242, 200, 60, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr);
-    lv_obj_add_event_cb(btnAudio, onDiagAudioEvent, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* btnReload = makeActionBtn(box, 222, 242, 200, 60, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr);
-    lv_obj_add_event_cb(btnReload, onDiagReloadEvent, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* btnClose = makeActionBtn(box, 444, 242, 200, 60, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr);
-    lv_obj_add_event_cb(btnClose, onDiagCloseEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 0, 242, 200, 60, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr), onDiagAudioEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 222, 242, 200, 60, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr), onDiagReloadEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 444, 242, 200, 60, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr), onDiagCloseEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildCardModal(lv_obj_t* scr) {
-    cardBackdrop_ = makeStaticBox(
-        scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()
-    );
+    cardBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
     lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
-
     cardModalBox_ = lv_obj_create(cardBackdrop_);
-    lv_obj_remove_style_all(cardModalBox_);
-    lv_obj_add_style(cardModalBox_, UiTheme::modalBoxStyle(), LV_PART_MAIN);
-    lv_obj_set_size(cardModalBox_, 620, 300);
-    lv_obj_center(cardModalBox_);
-    lv_obj_clear_flag(cardModalBox_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_style_all(cardModalBox_); lv_obj_add_style(cardModalBox_, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(cardModalBox_, 620, 300); lv_obj_center(cardModalBox_); lv_obj_clear_flag(cardModalBox_, LV_OBJ_FLAG_SCROLLABLE);
 
     lblCardTitle_ = makeLabel(cardModalBox_, UiTheme::fontLarge(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblCardTitle_, 0, 0);
-
-    lblCardMeta_ = makeLabel(cardModalBox_, UiTheme::fontSmall(), UiColors::kGold, "");
+    lblCardMeta_  = makeLabel(cardModalBox_, UiTheme::fontSmall(), UiColors::kGold, "");
     lv_obj_align(lblCardMeta_, LV_ALIGN_TOP_RIGHT, 0, 6);
-
     lblCardStats_ = makeLabel(cardModalBox_, UiTheme::fontSmall(), UiColors::kArcane, "");
-    lv_obj_set_pos(lblCardStats_, 0, 42);
-    lv_obj_set_width(lblCardStats_, 584);
-
+    lv_obj_set_pos(lblCardStats_, 0, 42); lv_obj_set_width(lblCardStats_, 584);
     lblCardDesc_ = makeLabel(cardModalBox_, UiTheme::fontMedium(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblCardDesc_, 0, 76);
-    lv_obj_set_size(lblCardDesc_, 584, 112);
+    lv_obj_set_pos(lblCardDesc_, 0, 76); lv_obj_set_size(lblCardDesc_, 584, 112);
     lv_label_set_long_mode(lblCardDesc_, LV_LABEL_LONG_WRAP);
 
     btnCardPlay_ = makeActionBtn(cardModalBox_, 0, 202, 184, 60, UiTheme::btnBrassStyle(), "PLAY", &lblCardPlay_);
     lv_obj_add_event_cb(btnCardPlay_, onCardPlayEvent, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* btnDiscard = makeActionBtn(cardModalBox_, 200, 202, 184, 60, UiTheme::btnCrimsonStyle(), "DISCARD", nullptr);
-    lv_obj_add_event_cb(btnDiscard, onCardDiscardEvent, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* btnClose = makeActionBtn(cardModalBox_, 400, 202, 184, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr);
-    lv_obj_add_event_cb(btnClose, onCardCloseEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(cardModalBox_, 200, 202, 184, 60, UiTheme::btnCrimsonStyle(), "DISCARD", nullptr), onCardDiscardEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(cardModalBox_, 400, 202, 184, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr), onCardCloseEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildEncounterModal(lv_obj_t* scr) {
-    encBackdrop_ = makeStaticBox(
-        scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()
-    );
+    encBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
     lv_obj_add_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
-
     lv_obj_t* box = lv_obj_create(encBackdrop_);
-    lv_obj_remove_style_all(box);
-    lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
-    lv_obj_set_size(box, 640, 320);
-    lv_obj_center(box);
-    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_style_all(box); lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(box, 640, 320); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
     lblEncTitle_ = makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "ENCOUNTER");
-    lv_obj_set_pos(lblEncTitle_, 0, 0);
-
     lblEncBonus_ = makeLabel(box, UiTheme::fontSmall(), UiColors::kArcane, "d20 +0");
     lv_obj_align(lblEncBonus_, LV_ALIGN_TOP_RIGHT, 0, 6);
-
     lblEncRoll_ = makeLabel(box, UiTheme::fontMedium(), UiColors::kEmerald, "");
-    lv_obj_set_pos(lblEncRoll_, 0, 44);
-    lv_obj_set_width(lblEncRoll_, 604);
+    lv_obj_set_pos(lblEncRoll_, 0, 44); lv_obj_set_width(lblEncRoll_, 604);
     lv_obj_add_flag(lblEncRoll_, LV_OBJ_FLAG_HIDDEN);
-
     lblEncBody_ = makeLabel(box, UiTheme::fontMedium(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblEncBody_, 0, 52);
-    lv_obj_set_size(lblEncBody_, 604, 148);
+    lv_obj_set_pos(lblEncBody_, 0, 52); lv_obj_set_size(lblEncBody_, 604, 148);
     lv_label_set_long_mode(lblEncBody_, LV_LABEL_LONG_WRAP);
 
     for (uint8_t i = 0; i < 3; ++i) {
-        btnEncChoice_[i] = makeActionBtn(
-            box, static_cast<lv_coord_t>(i * 204), 222, 196, 60,
-            UiTheme::btnSlateStyle(), "OPTION", &lblEncChoice_[i]
-        );
+        btnEncChoice_[i] = makeActionBtn(box, static_cast<lv_coord_t>(i * 204), 222, 196, 60, UiTheme::btnSlateStyle(), "OPTION", &lblEncChoice_[i]);
         lv_obj_add_event_cb(btnEncChoice_[i], onEncChoiceEvent, LV_EVENT_CLICKED, this);
     }
-
     btnEncContinue_ = makeActionBtn(box, 192, 222, 220, 60, UiTheme::btnBrassStyle(), "CONTINUE", nullptr);
     lv_obj_add_event_cb(btnEncContinue_, onEncCloseEvent, LV_EVENT_CLICKED, this);
     lv_obj_add_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
 }
 
+void UiShell::buildShameModal(lv_obj_t* scr) {
+    shameBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
+    lv_obj_add_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t* box = lv_obj_create(shameBackdrop_);
+    lv_obj_remove_style_all(box); lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_style_border_color(box, lv_color_hex(UiColors::kCrimson), LV_PART_MAIN);
+    lv_obj_set_size(box, 620, 300); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    lblShameTitle_ = makeLabel(box, UiTheme::fontLarge(), UiColors::kCrimson, "WALK OF SHAME");
+    lblShameBody_  = makeLabel(box, UiTheme::fontMedium(), UiColors::kTextParchment, "");
+    lv_obj_set_pos(lblShameBody_, 0, 48); lv_obj_set_size(lblShameBody_, 584, 140);
+    lv_label_set_long_mode(lblShameBody_, LV_LABEL_LONG_WRAP);
+
+    btnShamePay_ = makeActionBtn(box, 0, 202, 276, 60, UiTheme::btnBrassStyle(), "PAY BAIL", &lblShamePay_);
+    lv_obj_add_event_cb(btnShamePay_, onShamePayEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 308, 202, 276, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr), onShameCloseEvent, LV_EVENT_CLICKED, this);
+}
+
 void UiShell::applyModeVisuals() {
     const bool inDungeon = (mode_ == ShellMode::kDungeon);
-
     if (inDungeon) {
         lv_obj_add_flag(rightPanel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
@@ -641,7 +585,6 @@ void UiShell::applyModeVisuals() {
         lv_obj_move_foreground(hudToastPill_);
         lv_obj_move_foreground(btnDungeonAction_);
         lv_obj_move_foreground(bottomDock_);
-
         setInspectorText("CELLAR DELVE", "Tap any visible tile to walk.\nBreach doors to delve deeper.");
     } else {
         lv_obj_clear_flag(rightPanel_, LV_OBJ_FLAG_HIDDEN);
@@ -666,7 +609,6 @@ void UiShell::applyModeVisuals() {
         lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
         setInspectorText("TAVERN HUB", "Cycle starter classes in the Tavern or tap DELVE FLOOR 1.");
     }
-
     refreshStageViewport();
     refreshDockCards();
 }
@@ -676,8 +618,7 @@ void UiShell::refreshStageViewport() {
     lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_MID, 0, 12);
     if (activeClass_ != nullptr) {
         lv_label_set_text_fmt(
-            lblStageInfo_,
-            "CLASS %u/%u: %s\n%s\nHP %u  |  AP %u  |  %uG  |  d20 %+d\nPerk: %s",
+            lblStageInfo_, "CLASS %u/%u: %s\n%s\nHP %u  |  AP %u  |  %uG  |  d20 %+d\nPerk: %s",
             static_cast<unsigned>(activeClassIdx_ + 1U), static_cast<unsigned>(totalClasses_),
             activeClass_->name, activeClass_->title,
             static_cast<unsigned>(activeClass_->baseHp), static_cast<unsigned>(activeClass_->baseAp),
@@ -696,11 +637,11 @@ void UiShell::refreshDockCards() {
             const TavernSlotPreset& p = kTavernSlots[i];
             CardVisualSpec spec{};
             spec.title      = p.title;
-            spec.subtitle   = p.subtitle;
+            spec.subtitle   = (i == 3U) ? shameSub_ : p.subtitle;
             spec.tagText    = p.tag;
-            spec.badgeText  = p.badge;
-            spec.rarity     = p.rarity;
-            spec.accentHex  = p.accentHex;
+            spec.badgeText  = (i == 3U) ? shameBadge_ : p.badge;
+            spec.rarity     = (i == 3U && shameStrikes_ > 0U) ? RarityTier::kEpic : p.rarity;
+            spec.accentHex  = (i == 3U && shameStrikes_ > 0U) ? UiColors::kCrimson : p.accentHex;
             spec.affordable = true;
             dockCards_[i].bindCustom(spec);
         } else {
@@ -716,16 +657,12 @@ void UiShell::selectDockSlot(uint8_t idx) {
     selectedSlot_ = static_cast<int8_t>(idx);
 
     if (mode_ == ShellMode::kTavern) {
-        setInspectorText(kTavernSlots[idx].title, kTavernSlots[idx].inspectDesc);
+        setInspectorText(kTavernSlots[idx].title, (idx == 3U) ? shameInspect_ : kTavernSlots[idx].inspectDesc);
         return;
     }
 
     const CardDef* card = dungeonHand_[idx];
-    if (card == nullptr) {
-        setInspectorText("EMPTY SLOT", "No card assigned to this slot.");
-        return;
-    }
-
+    if (card == nullptr) { setInspectorText("EMPTY SLOT", "No card assigned to this slot."); return; }
     char body[128];
     std::snprintf(body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\nTap again: Play / Discard",
                   static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
@@ -736,10 +673,12 @@ void UiShell::selectDockSlot(uint8_t idx) {
 
 void UiShell::handleDockTap(uint8_t slotIdx) {
     if (slotIdx >= kDockSlotCount) return;
-    if (mode_ == ShellMode::kDungeon &&
-        selectedSlot_ == static_cast<int8_t>(slotIdx) &&
-        dungeonHand_[slotIdx] != nullptr) {
+    if (mode_ == ShellMode::kDungeon && selectedSlot_ == static_cast<int8_t>(slotIdx) && dungeonHand_[slotIdx] != nullptr) {
         openCardModal(slotIdx);
+        return;
+    }
+    if (mode_ == ShellMode::kTavern && slotIdx == 3U && selectedSlot_ == 3 && cb_.onShameOpened != nullptr) {
+        cb_.onShameOpened();
         return;
     }
     selectDockSlot(slotIdx);
@@ -759,77 +698,47 @@ void UiShell::onModeBtnEvent(lv_event_t* e) {
     if (self->cb_.onModeChanged != nullptr) self->cb_.onModeChanged(next);
 }
 
-void UiShell::onDungeonActionEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->cb_.onDungeonAction != nullptr) self->cb_.onDungeonAction();
-}
-
-void UiShell::onCycleClassEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->cb_.onCycleClass != nullptr) self->cb_.onCycleClass();
-}
-
-void UiShell::onMuteBtnEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->cb_.onMuteToggled != nullptr) self->cb_.onMuteToggled();
-}
-
-void UiShell::onDiagOpenEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->openDiagnostics(true);
-}
-
-void UiShell::onDiagCloseEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->openDiagnostics(false);
-}
-
-void UiShell::onDiagAudioEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->cb_.onTestAudio != nullptr) self->cb_.onTestAudio();
-}
-
-void UiShell::onDiagReloadEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->cb_.onReloadFs != nullptr) self->cb_.onReloadFs();
-}
+void UiShell::onDungeonActionEvent(lv_event_t* e) { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onDungeonAction) s->cb_.onDungeonAction(); }
+void UiShell::onCycleClassEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onCycleClass) s->cb_.onCycleClass(); }
+void UiShell::onMuteBtnEvent(lv_event_t* e)       { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onMuteToggled) s->cb_.onMuteToggled(); }
+void UiShell::onDiagOpenEvent(lv_event_t* e)      { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(true); }
+void UiShell::onDiagCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(false); }
+void UiShell::onDiagAudioEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onTestAudio) s->cb_.onTestAudio(); }
+void UiShell::onDiagReloadEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onReloadFs) s->cb_.onReloadFs(); }
+void UiShell::onCardCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeCardModal(); }
+void UiShell::onEncCloseEvent(lv_event_t* e)      { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeEncounterModal(); }
+void UiShell::onShameCloseEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeShameModal(); }
 
 void UiShell::onCardPlayEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self == nullptr || !self->modalPlayable_ || self->modalSlot_ < 0) return;
-    const uint8_t slot = static_cast<uint8_t>(self->modalSlot_);
-    self->closeCardModal();
-    if (self->cb_.onCardPlayed != nullptr) self->cb_.onCardPlayed(slot);
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || !s->modalPlayable_ || s->modalSlot_ < 0) return;
+    const uint8_t slot = static_cast<uint8_t>(s->modalSlot_);
+    s->closeCardModal();
+    if (s->cb_.onCardPlayed) s->cb_.onCardPlayed(slot);
 }
 
 void UiShell::onCardDiscardEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self == nullptr || self->modalSlot_ < 0) return;
-    const uint8_t slot = static_cast<uint8_t>(self->modalSlot_);
-    self->closeCardModal();
-    if (self->cb_.onCardDiscarded != nullptr) self->cb_.onCardDiscarded(slot);
-}
-
-void UiShell::onCardCloseEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->closeCardModal();
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || s->modalSlot_ < 0) return;
+    const uint8_t slot = static_cast<uint8_t>(s->modalSlot_);
+    s->closeCardModal();
+    if (s->cb_.onCardDiscarded) s->cb_.onCardDiscarded(slot);
 }
 
 void UiShell::onEncChoiceEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self == nullptr || self->cb_.onEncounterChoice == nullptr) return;
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || !s->cb_.onEncounterChoice) return;
     lv_obj_t* target = lv_event_get_target(e);
     for (uint8_t i = 0; i < 3; ++i) {
-        if (self->btnEncChoice_[i] == target) {
-            self->cb_.onEncounterChoice(i);
-            return;
-        }
+        if (s->btnEncChoice_[i] == target) { s->cb_.onEncounterChoice(i); return; }
     }
 }
 
-void UiShell::onEncCloseEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->closeEncounterModal();
+void UiShell::onShamePayEvent(lv_event_t* e) {
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || !s->shameCanAfford_) return;
+    s->closeShameModal();
+    if (s->cb_.onPayPenance) s->cb_.onPayPenance();
 }
 
 }  // namespace sunkpint

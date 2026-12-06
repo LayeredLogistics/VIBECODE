@@ -24,6 +24,8 @@ struct ShellCallbacks {
     void (*onCardDiscarded)(uint8_t slotIdx)                  = nullptr;
     void (*onDungeonAction)()                                 = nullptr;
     void (*onEncounterChoice)(uint8_t choiceIdx)              = nullptr;
+    void (*onShameOpened)()                                   = nullptr;
+    void (*onPayPenance)()                                    = nullptr;
     void (*onCycleClass)()                                    = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
     void (*onTestAudio)()                                     = nullptr;
@@ -80,6 +82,10 @@ public:
 
     void setDungeonRoomBadge(const char* text);
     void setDungeonAction(const char* label, bool isAleStop);
+    void setWalkOfShameStatus(uint8_t strikes,
+                              const char* subtitle,
+                              const char* badge,
+                              const char* inspectText);
 
     void animateCardPlay(uint8_t slotIdx, bool autoRedraw = true);
     void animateCardDiscard(uint8_t slotIdx, bool autoRedraw = true);
@@ -103,6 +109,13 @@ public:
     void closeEncounterModal();
     bool isEncounterModalOpen() const;
 
+    void openShameModal(const char* headline,
+                        const char* body,
+                        uint32_t penanceCost,
+                        bool canAfford);
+    void closeShameModal();
+    bool isShameModalOpen() const;
+
     lv_obj_t* stageContainer() const;
 
 private:
@@ -114,6 +127,7 @@ private:
     void buildDiagnosticsModal(lv_obj_t* scr);
     void buildCardModal(lv_obj_t* scr);
     void buildEncounterModal(lv_obj_t* scr);
+    void buildShameModal(lv_obj_t* scr);
 
     void applyModeVisuals();
     void refreshStageViewport();
@@ -135,12 +149,15 @@ private:
     static void onCardCloseEvent(lv_event_t* e);
     static void onEncChoiceEvent(lv_event_t* e);
     static void onEncCloseEvent(lv_event_t* e);
+    static void onShamePayEvent(lv_event_t* e);
+    static void onShameCloseEvent(lv_event_t* e);
 
     ShellCallbacks cb_{};
     ShellMode      mode_           = ShellMode::kTavern;
     int8_t         selectedSlot_   = -1;
     int8_t         modalSlot_      = -1;
     bool           modalPlayable_  = false;
+    bool           shameCanAfford_ = false;
     bool           initialized_    = false;
 
     const ClassDef* activeClass_    = nullptr;
@@ -148,6 +165,11 @@ private:
     uint8_t         totalClasses_   = 0;
     uint8_t         availableAp_    = 6;
     const CardDef*  dungeonHand_[kDockSlotCount] = {nullptr, nullptr, nullptr, nullptr};
+
+    uint8_t shameStrikes_      = 0;
+    char    shameSub_[28]      = "Strikes: 0";
+    char    shameBadge_[12]    = "CLEAN";
+    char    shameInspect_[160] = "No active Hangover, Dunce Cap, or Soul-Debt penalties.";
 
     lv_obj_t* topBar_            = nullptr;
     lv_obj_t* lblRoleSeat_       = nullptr;
@@ -201,6 +223,12 @@ private:
     lv_obj_t* btnEncChoice_[3]   = {nullptr, nullptr, nullptr};
     lv_obj_t* lblEncChoice_[3]   = {nullptr, nullptr, nullptr};
     lv_obj_t* btnEncContinue_    = nullptr;
+
+    lv_obj_t* shameBackdrop_     = nullptr;
+    lv_obj_t* lblShameTitle_     = nullptr;
+    lv_obj_t* lblShameBody_      = nullptr;
+    lv_obj_t* btnShamePay_       = nullptr;
+    lv_obj_t* lblShamePay_       = nullptr;
 };
 
 }  // namespace sunkpint
