@@ -35,6 +35,7 @@ public:
     TavernHub();
 
     void reset();
+    void restoreState(int8_t activeBounty, uint8_t bountyProgress, uint8_t forgeBonusDmg);
 
     // --- Bounty Board ---
     static const BountyDef& bountyDef(uint8_t idx);

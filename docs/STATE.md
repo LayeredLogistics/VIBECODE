@@ -2,12 +2,13 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phases 1–3 & Goals 4.1–4.2 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full solo loop: *The Rusty Tankard* Tavern Hub (`TavernHub` Bounty Board contracts, Forge & Brew shop, 6-entry Tavern Gossip chronicle, `GearVault` 8-slot equipment, 24-slot Delve Backpack, 32-slot safe Tavern Footlocker, Carried vs. Vaulted Gold, PSRAM `loot_tables.json` with 24,576+ procedural items, and Walk-of-Shame Penance modal), full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (BFS pathfinding, Torch fuel pips, procedural room breaches, blind/shuffled 3-choice d20 encounters), `CombatEngine` (armed-card targeting, direct tap-to-cast, block/heal/knockback/AoE, pit/trap combos, enemy turn AI, room-clear rewards), scaling `WalkOfShame` (Strikes 1–4+, Cursed Trait Card hand injection, Dunce Cap sprite, escalating AP/shop/confiscation penalties, Soul-Debt, floor-clear pardon, Penance Bounty relief), animated `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
+**Status:** **Phases 1–4 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full persistent solo loop: *The Rusty Tankard* Tavern Hub (`TavernHub` Bounty Board contracts, Forge & Brew shop, 6-entry Tavern Gossip chronicle, `GearVault` 8-slot equipment, 24-slot Delve Backpack, 32-slot safe Tavern Footlocker, Carried vs. Vaulted Gold, PSRAM `loot_tables.json` with 24,576+ procedural items, and Walk-of-Shame Penance modal), full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (BFS pathfinding, Torch fuel pips, procedural room breaches, blind/shuffled 3-choice d20 encounters), `CombatEngine` (armed-card targeting, direct tap-to-cast, block/heal/knockback/AoE, pit/trap combos, enemy turn AI, room-clear rewards), scaling `WalkOfShame` (Strikes 1–4+, Cursed Trait Card hand injection, Dunce Cap sprite, escalating AP/shop/confiscation penalties, Soul-Debt, floor-clear pardon, Penance Bounty relief), `SaveManager` (atomic LittleFS `/saves/hero_save.json` with 3.0 s MSPI-safe deferred auto-save, automatic boot restore, and `SAVE`/`WIPE` CLI), animated `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
 
 ## Exact Next Task
-> **Phase 4 — Goal 4.3 (Atomic Local Saves — `SaveManager.h/.cpp`):**
-> 1. Persist full character progression atomically to LittleFS (`/saves/hero_save.json` via `StorageManager::writeTextFileAtomic()`): active class, Carried & Vaulted gold, 8 equipped gear slots, 24-slot Backpack, 32-slot Footlocker, Walk-of-Shame strikes/debt/curse, active Bounty progress, Forge bonus DMG, and current Floor/Room/HP/Torch state.
-> 2. Enforce the **MSPI Flash/PSRAM Anti-Glitch Rule** by debouncing/deferring all save writes in `loop()` while audio is idle, auto-restoring on boot, and adding `SAVE` and `WIPE` Serial CLI commands.
+> **Phase 5 — Goal 5.1 (Wi-Fi Portal & MQTT Bridge):**
+> 1. Add Wi-Fi credentials and MQTT broker fields to `AppConfig` (`/config.ini`) with a non-blocking Wi-Fi manager and first-boot SoftAP captive portal fallback for zero-code setup.
+> 2. Implement an MQTT transport bridge (`NetBridge.h/.cpp`) wrapping `shared/Protocol.h` packed CRC16 binary frames so Player and Master units can exchange heartbeats and game events over home Wi-Fi with zero router port-forwarding.
+> 3. Surface live Wi-Fi RSSI / MQTT connection state in the **SYS** Diagnostics modal and add `WIFI` / `MQTT` Serial CLI commands.
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
@@ -25,6 +26,7 @@
 - [x] **Goal 3.4 — Walk-of-Shame Knockout System Verified:** `WalkOfShame.h/.cpp` integrated with progressive Strikes 1–4+, Cursed Trait Card injected into Dungeon slot 4, glowing **Dunce Cap** sprite (`IsoEntity::dunceCap`), live Tavern **WALK OF SHAME** dock card & Penance modal (`PAY BAIL`), automatic floor-clear Dunce Cap pardon, and Serial `KO`/`PENANCE` CLI.
 - [x] **Goal 4.1 — The Rusty Tankard Screens Verified:** `TavernHub.h/.cpp` integrated with reusable `UiShell` Tavern Modal (`openTavernModal()`), double-tap dock triggers for **BOUNTY BOARD**, **FORGE & BREW**, **TAVERN GOSSIP**, and Serial `GOSSIP` CLI.
 - [x] **Goal 4.2 — Gear, Banking & Scaling Penance Verified:** `GearVault.h/.cpp` integrated with PSRAM `/game_data/loot_tables.json` (`32 × 32 × 24` = 24,576+ procedural items, expandable to `48 × 48 × 36` via OTA/Master), 8 equipment slots (`Main`, `Off`, `Armor`, `Head`, `Feet`, `Ring 1`, `Ring 2`, `Neck/Trinket`) with live stat rollups, weightless 24-slot Delve Backpack + 32-slot safe Tavern Footlocker + 4-way sorting, split Carried/Vaulted Gold (`BANK ALL`), scaling Walk-of-Shame repeat-offender confiscation (1–2 highest-rarity backpack items, `-15%` to `-35%` carried gold, `+25%` to `+50%` shop surcharge, `-1` to `-2` AP), Penance Bounty strike relief, and Serial `LOOT`/`BANK`/`BAG`/`SORT` CLI.
+- [x] **Goal 4.3 — Atomic Local Saves Verified:** `SaveManager.h/.cpp` integrated with PSRAM-allocated ArduinoJson v7 serialization to `/saves/hero_save.json` via `StorageManager::writeTextFileAtomic()`, 3.0 s debounced deferred auto-save in `loop()` while audio is idle (MSPI anti-glitch compliant), automatic boot restore (`restoreHeroFromSave()` across `GearVault`, `WalkOfShame`, `TavernHub`, and active Floor/Room/HP/Torch), and Serial `SAVE`/`WIPE` CLI.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -58,10 +60,10 @@
 - [x] **Goal 3.3 — 5x4 Card Combat & Juice**
 - [x] **Goal 3.4 — Walk-of-Shame Knockout System**
 
-### Phase 4: Tavern Hub & Persistent Saves
-- [x] **Goal 4.1 — The Rusty Tankard Screens:** Verified on hardware (`TavernHub` Bounty Board, Forge & Brew, and Tavern Gossip modals + live dock badges).
-- [x] **Goal 4.2 — Gear, Banking & Penance:** Verified on hardware (`GearVault` PSRAM procedural loot tables, 8 equipment slots, 24-slot Backpack, 32-slot safe Footlocker, Gold Vault, scaling Walk-of-Shame confiscation, and Penance Bounties).
-- [ ] **Goal 4.3 — Atomic Local Saves:** Save/restore character progression, gear, and active floor state cleanly to LittleFS.
+### Phase 4: Tavern Hub & Persistent Saves *(COMPLETE)*
+- [x] **Goal 4.1 — The Rusty Tankard Screens**
+- [x] **Goal 4.2 — Gear, Banking & Penance**
+- [x] **Goal 4.3 — Atomic Local Saves**
 
 ### Phase 5: 8-Player Wi-Fi Relay, Master Mode & Remote OTA
 - [ ] **Goal 5.1 — Wi-Fi Portal & MQTT Bridge:** Implement first-boot captive-portal Wi-Fi setup and MQTT transport wrapping `shared/Protocol.h`.

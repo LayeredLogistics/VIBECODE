@@ -103,6 +103,13 @@ public:
     // Loads /game_data/loot_tables.json into PSRAM (seeds defaults if missing or forceReseed).
     bool loadTables(StorageManager& storage, bool forceReseed = false);
     void resetCharacter(uint32_t startingCarriedGold);
+    void restoreState(uint32_t carriedGold,
+                      uint32_t vaultedGold,
+                      const GearItem equipped[kEquipSlotCount],
+                      const GearItem* backpack,
+                      uint8_t backpackCount,
+                      const GearItem* footlocker,
+                      uint8_t footlockerCount);
 
     // --- Gold Vault (Carried vs Banked) ---
     uint32_t carriedGold() const;

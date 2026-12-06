@@ -35,6 +35,10 @@ void WalkOfShame::reset() {
     state_ = WalkOfShameState{};
 }
 
+void WalkOfShame::restoreState(const WalkOfShameState& state) {
+    state_ = state;
+}
+
 KnockoutReport WalkOfShame::applyKnockout(uint16_t heroMaxHp,
                                           GearVault& vault,
                                           const GameData& data,

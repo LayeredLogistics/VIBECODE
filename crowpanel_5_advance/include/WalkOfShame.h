@@ -39,6 +39,7 @@ public:
 
     const WalkOfShameState& state() const;
     void reset();
+    void restoreState(const WalkOfShameState& state);
 
     // Applies the next progressive knockout strike (1, 2, 3, 4+) using Carried gold & Backpack.
     KnockoutReport applyKnockout(uint16_t heroMaxHp,

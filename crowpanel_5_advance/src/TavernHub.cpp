@@ -35,6 +35,14 @@ void TavernHub::reset() {
     addGossip("Rumor: 'Golden Ale Stops let you haul loot back safely.'");
 }
 
+void TavernHub::restoreState(int8_t activeBounty, uint8_t bountyProgress, uint8_t forgeBonusDmg) {
+    activeBounty_  = (activeBounty >= 0 && activeBounty < static_cast<int8_t>(kBountyOptionCount))
+                         ? activeBounty
+                         : -1;
+    bountyProg_    = (activeBounty_ >= 0) ? bountyProgress : 0U;
+    forgeBonusDmg_ = (forgeBonusDmg > 3U) ? 3U : forgeBonusDmg;
+}
+
 const BountyDef& TavernHub::bountyDef(uint8_t idx) {
     return kBounties[(idx < kBountyOptionCount) ? idx : 0U];
 }
@@ -191,7 +199,6 @@ void TavernHub::formatGossipBody(char* buf, size_t bufSize) const {
     buf[0] = '\0';
     size_t pos = 0;
 
-    // Print newest entries first
     for (uint8_t i = 0; i < gossipCount_; ++i) {
         const uint8_t idx = static_cast<uint8_t>(
             (gossipHead_ + kGossipMaxEntries - 1U - i) % kGossipMaxEntries

@@ -234,6 +234,29 @@ void GearVault::resetCharacter(uint32_t startingCarriedGold) {
     for (uint8_t i = 0; i < kEquipSlotCount; ++i) equipped_[i] = GearItem{};
 }
 
+void GearVault::restoreState(uint32_t carriedGold,
+                             uint32_t vaultedGold,
+                             const GearItem equipped[kEquipSlotCount],
+                             const GearItem* backpack,
+                             uint8_t backpackCount,
+                             const GearItem* footlocker,
+                             uint8_t footlockerCount) {
+    carriedGold_     = carriedGold;
+    vaultedGold_     = vaultedGold;
+    backpackCount_   = (backpackCount > kBackpackCapacity) ? kBackpackCapacity : backpackCount;
+    footlockerCount_ = (footlockerCount > kFootlockerCap) ? kFootlockerCap : footlockerCount;
+
+    for (uint8_t i = 0; i < kEquipSlotCount; ++i) {
+        equipped_[i] = (equipped != nullptr) ? equipped[i] : GearItem{};
+    }
+    for (uint8_t i = 0; i < backpackCount_; ++i) {
+        backpack_[i] = (backpack != nullptr) ? backpack[i] : GearItem{};
+    }
+    for (uint8_t i = 0; i < footlockerCount_; ++i) {
+        footlocker_[i] = (footlocker != nullptr) ? footlocker[i] : GearItem{};
+    }
+}
+
 uint32_t GearVault::carriedGold() const { return carriedGold_; }
 uint32_t GearVault::vaultedGold() const { return vaultedGold_; }
 uint32_t GearVault::totalGold() const   { return carriedGold_ + vaultedGold_; }
