@@ -13,6 +13,7 @@
 #include "GameData.h"
 #include "GearVault.h"
 #include "IsoRenderer.h"
+#include "NetBridge.h"
 #include "Protocol.h"
 #include "RtcClock.h"
 #include "SaveManager.h"
@@ -62,6 +63,7 @@ sunkpint::RtcClock        g_rtc;
 sunkpint::AudioEngine     g_audio;
 sunkpint::GameData        g_gameData;
 sunkpint::GearVault       g_vault;
+sunkpint::NetBridge       g_net;
 sunkpint::UiShell         g_ui;
 sunkpint::IsoRenderer     g_iso;
 sunkpint::IsoRoomState    g_room{};
@@ -78,10 +80,14 @@ const sunkpint::CardDef* g_activeHand[sunkpint::kStarterDeckSize] = {
 };
 
 bool g_displayReady = false, g_fsMounted = false, g_cfgLoaded = false;
-bool g_dataLoaded = false, g_rtcReady = false, g_audioReady = false, g_isoReady = false;
+bool g_dataLoaded = false, g_rtcReady = false, g_audioReady = false;
+bool g_isoReady = false, g_netReady = false;
 
 char   g_serialCmdBuf[kSerialCmdBufSize] = {0};
 size_t g_serialCmdLen                    = 0;
+
+void refreshTopBar();
+void refreshDiagnosticsPanel();
 
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
@@ -102,6 +108,21 @@ sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
     snap->version      = sunkpint::kSaveSchemaVersion;
     snap->activeBounty = -1;
     return snap;
+}
+
+void onNetFrameRx(const MeshProto::Frame& frame, void*) {
+    Serial.printf("[NET RX] Type=0x%02X Src=0x%08lX Seq=%u Len=%u\n",
+                  static_cast<unsigned>(frame.header.msgType),
+                  static_cast<unsigned long>(frame.header.srcNodeId),
+                  static_cast<unsigned>(frame.header.seqNum),
+                  static_cast<unsigned>(frame.header.payloadLen));
+    if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
+}
+
+void onNetPortalSaved(void*) {
+    refreshTopBar();
+    refreshDiagnosticsPanel();
+    if (g_audioReady) g_audio.playTestChime();
 }
 
 uint8_t maxApForActiveClass() {
@@ -589,6 +610,14 @@ void refreshDiagnosticsPanel() {
     g_diag.volumePct = g_audioReady ? g_audio.volume() : g_config.data().volume;
     g_diag.muted = g_audioReady ? g_audio.isMuted() : g_config.data().muted;
     g_diag.tapCount = g_tapCount;
+
+    const sunkpint::NetStatus& ns = g_net.status();
+    std::snprintf(g_diag.netState, sizeof(g_diag.netState), "%s", sunkpint::NetBridge::stateName(ns.state));
+    std::snprintf(g_diag.netIp, sizeof(g_diag.netIp), "%s", ns.ipStr);
+    g_diag.netRssiDbm  = ns.rssiDbm;
+    g_diag.netTxFrames = ns.txFrames;
+    g_diag.netRxFrames = ns.rxFrames;
+
     g_ui.updateDiagnostics(g_diag);
 }
 
@@ -619,6 +648,7 @@ void reloadAllFromFs(bool forceReseed) {
     applyConfigBrightness();
     applyConfigAudio();
     if (!restoreHeroFromSave()) syncActiveClassToUi();
+    if (g_netReady) g_net.reconnect();
     refreshDiagnosticsPanel();
 }
 
@@ -1120,7 +1150,7 @@ void onShellReloadFs()  { ++g_tapCount; reloadAllFromFs(false); }
 void updateHeartbeatAndTelemetry() {
     MeshProto::HeartbeatPayload hb{};
     hb.role = static_cast<uint8_t>(MeshProto::NodeRole::CROWPANEL_HMI);
-    std::snprintf(hb.shortName, MeshProto::SHORT_NAME_LEN, "%s", "CTRL");
+    std::snprintf(hb.shortName, MeshProto::SHORT_NAME_LEN, "%s", g_config.isMaster() ? "MSTR" : "PLYR");
     hb.uptimeSec = millis() / 1000; hb.radioTempC = static_cast<int8_t>(temperatureRead());
     hb.freeHeapKb = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
     hb.freePsramKb = static_cast<uint16_t>(ESP.getFreePsram() / 1024);
@@ -1128,11 +1158,16 @@ void updateHeartbeatAndTelemetry() {
     MeshProto::Frame frame{}, verified{};
     const size_t wireLen = MeshProto::packFrame(frame, MeshProto::MsgType::HEARTBEAT, g_nodeId, 0xFFFFFFFF, g_seqNum++, hb);
     const bool ok = (wireLen > 0) && MeshProto::validateRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, verified);
+    if (ok && g_netReady && g_net.status().mqttConnected) {
+        g_net.publishRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, "frames");
+    }
+
     g_diag.uptimeSec = hb.uptimeSec; g_diag.seqNum = verified.header.seqNum;
     g_diag.crcOk = ok; g_diag.freeHeapKb = hb.freeHeapKb; g_diag.freePsramKb = hb.freePsramKb;
     if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
-    Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Seq=%u | CRC_OK=%d | PSRAM=%uKB\n",
-                  static_cast<unsigned long>(g_nodeId), verified.header.seqNum, ok ? 1 : 0, hb.freePsramKb);
+    Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Seq=%u | CRC_OK=%d | NET=%s | PSRAM=%uKB\n",
+                  static_cast<unsigned long>(g_nodeId), verified.header.seqNum, ok ? 1 : 0,
+                  sunkpint::NetBridge::stateName(g_net.status().state), hb.freePsramKb);
 }
 
 bool startsWithIgnoreCase(const char* str, const char* prefix) {
@@ -1172,6 +1207,46 @@ void handleSerialCommand(char* line) {
 
     if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
+    if (startsWithIgnoreCase(line, "PORTAL") && line[6] == '\0')  {
+        if (g_net.status().portalActive) g_net.stopPortal();
+        else g_net.startPortal();
+        refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
+        if (*arg == '\0') { g_net.logStatus(); return; }
+        const char* sp = std::strchr(arg, ' ');
+        sunkpint::AppConfigData& d = g_config.mutableData();
+        if (sp != nullptr) {
+            const size_t sLen = static_cast<size_t>(sp - arg);
+            std::snprintf(d.wifiSsid, sizeof(d.wifiSsid), "%.*s", static_cast<int>(sLen), arg);
+            std::snprintf(d.wifiPass, sizeof(d.wifiPass), "%s", skipSpaces(sp + 1));
+        } else {
+            std::snprintf(d.wifiSsid, sizeof(d.wifiSsid), "%s", arg);
+            d.wifiPass[0] = '\0';
+        }
+        g_config.save(g_storage);
+        g_net.reconnect();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "MQTT") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
+        if (*arg == '\0') { g_net.logStatus(); return; }
+        const char* sp = std::strchr(arg, ' ');
+        sunkpint::AppConfigData& d = g_config.mutableData();
+        if (sp != nullptr) {
+            const size_t hLen = static_cast<size_t>(sp - arg);
+            std::snprintf(d.mqttHost, sizeof(d.mqttHost), "%.*s", static_cast<int>(hLen), arg);
+            const unsigned long p = std::strtoul(skipSpaces(sp + 1), nullptr, 10);
+            if (p >= 1UL && p <= 65535UL) d.mqttPort = static_cast<uint16_t>(p);
+        } else {
+            std::snprintf(d.mqttHost, sizeof(d.mqttHost), "%s", arg);
+        }
+        g_config.save(g_storage);
+        g_net.reconnect();
+        return;
+    }
     if (startsWithIgnoreCase(line, "SAVE") && line[4] == '\0')    {
         if (g_audioReady) g_audio.stop();
         g_heroSavePending = false;
@@ -1249,7 +1324,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -1281,6 +1356,8 @@ void setup() {
     g_audioReady = g_audio.begin(&g_storage, DisplayDriver::setAmpEnabled);
     applyConfigAudio();
 
+    g_netReady = g_net.begin(&g_config, &g_storage, g_nodeId, onNetFrameRx, onNetPortalSaved, nullptr);
+
     if (g_displayReady) {
         sunkpint::ShellCallbacks cb{};
         cb.onModeChanged       = onShellModeChanged;
@@ -1307,15 +1384,16 @@ void setup() {
     }
 
     updateHeartbeatAndTelemetry();
-    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Data=%d, Audio=%d, Iso=%d)\n",
+    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Data=%d, Audio=%d, Net=%d, Iso=%d)\n",
                   g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0, g_fsMounted ? 1 : 0,
-                  g_dataLoaded ? 1 : 0, g_audioReady ? 1 : 0, g_isoReady ? 1 : 0);
+                  g_dataLoaded ? 1 : 0, g_audioReady ? 1 : 0, g_netReady ? 1 : 0, g_isoReady ? 1 : 0);
     if (g_audioReady) g_audio.playTestChime();
 }
 
 void loop() {
     DisplayDriver::tick();
     g_audio.tick();
+    g_net.tick();
     pollSerialCli();
 
     const uint32_t now = millis();

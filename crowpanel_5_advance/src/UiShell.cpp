@@ -233,7 +233,8 @@ void UiShell::updateDiagnostics(const DiagTelemetry& diag) {
         "LITTLEFS: %s (%lu/%lu KB)  |  CFG: %s\n"
         "GAMEDATA: %u cls / %u cards / %u mobs / %u curses\n"
         "MEM: SRAM %u KB  |  PSRAM %u KB  |  TAPS: %lu\n"
-        "RTC (0x51): %s%s  |  I2S: %s (VOL %u%% %s)",
+        "RTC (0x51): %s%s  |  I2S: %s (VOL %u%% %s)\n"
+        "NET: %s (%s, %ddBm)  |  TX %lu / RX %lu",
         static_cast<unsigned long>(diag.nodeId), static_cast<unsigned long>(diag.uptimeSec),
         static_cast<unsigned>(diag.seqNum), diag.crcOk ? "OK" : "ERR",
         diag.fsMounted ? "OK" : "FAIL",
@@ -245,7 +246,10 @@ void UiShell::updateDiagnostics(const DiagTelemetry& diag) {
         static_cast<unsigned long>(diag.tapCount),
         diag.rtcPresent ? "OK" : "MISSING", diag.rtcLowBatt ? " [VL]" : "",
         diag.audioReady ? "OK" : "FAIL", static_cast<unsigned>(diag.volumePct),
-        diag.muted ? "MUTED" : "ON"
+        diag.muted ? "MUTED" : "ON",
+        diag.netState, diag.netIp, static_cast<int>(diag.netRssiDbm),
+        static_cast<unsigned long>(diag.netTxFrames),
+        static_cast<unsigned long>(diag.netRxFrames)
     );
 }
 

@@ -67,6 +67,11 @@ struct DiagTelemetry {
     uint16_t freeHeapKb   = 0;
     uint16_t freePsramKb  = 0;
     uint32_t tapCount     = 0;
+    char     netState[12] = "OFFLINE";
+    int8_t   netRssiDbm   = 0;
+    char     netIp[20]    = "0.0.0.0";
+    uint32_t netTxFrames  = 0;
+    uint32_t netRxFrames  = 0;
 };
 
 class UiShell {
