@@ -6,6 +6,7 @@
 namespace sunkpint {
 
 class GameData;
+class GearVault;
 struct CardDef;
 
 struct WalkOfShameState {
@@ -20,15 +21,16 @@ struct WalkOfShameState {
 };
 
 struct KnockoutReport {
-    uint8_t  strikeNum         = 1;
-    uint16_t wakeHp            = 12;
-    uint32_t goldLost          = 0;
-    bool     lootConfiscated   = false;
-    bool     dunceCapApplied   = false;
-    uint16_t soulDebtAdded     = 0;
-    char     curseCardName[32] = "";
-    char     headline[40]      = "WALK OF SHAME";
-    char     summary[192]      = "";
+    uint8_t  strikeNum             = 1;
+    uint16_t wakeHp                = 12;
+    uint32_t goldLost              = 0;
+    uint8_t  itemsConfiscated      = 0;
+    bool     dunceCapApplied       = false;
+    uint16_t soulDebtAdded         = 0;
+    char     confiscatedNames[96]  = "";
+    char     curseCardName[32]     = "";
+    char     headline[40]          = "WALK OF SHAME";
+    char     summary[224]          = "";
 };
 
 class WalkOfShame {
@@ -38,9 +40,9 @@ public:
     const WalkOfShameState& state() const;
     void reset();
 
-    // Applies the next progressive knockout strike (1, 2, 3, 4+) and updates unbankedGold.
+    // Applies the next progressive knockout strike (1, 2, 3, 4+) using Carried gold & Backpack.
     KnockoutReport applyKnockout(uint16_t heroMaxHp,
-                                 uint32_t& unbankedGold,
+                                 GearVault& vault,
                                  const GameData& data,
                                  uint32_t seed);
 
@@ -49,6 +51,9 @@ public:
 
     // Clears Dunce Cap & AP penalty upon clearing a floor (keeps Soul-Debt if Strike 4+).
     bool pardonOnFloorClear();
+
+    // Shaves off 1 Strike (or 25G Soul-Debt) when claiming a completed Bounty contract.
+    bool reduceShameByBounty();
 
     // Gold required at the Tavern to clear all active Walk-of-Shame penalties.
     uint32_t penanceCost() const;

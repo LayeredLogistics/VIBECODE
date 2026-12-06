@@ -1,6 +1,7 @@
 #include "WalkOfShame.h"
 
 #include "GameData.h"
+#include "GearVault.h"
 
 #include <cstdio>
 #include <cstring>
@@ -20,9 +21,7 @@ const CardDef* pickRandomCurseCard(const GameData& data, uint32_t seed) {
             curses[count++] = c;
         }
     }
-    if (count == 0U) {
-        return nullptr;
-    }
+    if (count == 0U) return nullptr;
     return curses[seed % count];
 }
 
@@ -37,7 +36,7 @@ void WalkOfShame::reset() {
 }
 
 KnockoutReport WalkOfShame::applyKnockout(uint16_t heroMaxHp,
-                                          uint32_t& unbankedGold,
+                                          GearVault& vault,
                                           const GameData& data,
                                           uint32_t seed) {
     if (state_.strikes < 255U) {
@@ -47,11 +46,6 @@ KnockoutReport WalkOfShame::applyKnockout(uint16_t heroMaxHp,
     KnockoutReport rep{};
     rep.strikeNum = state_.strikes;
     rep.wakeHp    = (heroMaxHp >= 2U) ? static_cast<uint16_t>(heroMaxHp / 2U) : 1U;
-
-    // Strike 1+ baseline: -15% unbanked gold + 1 Cursed Trait Card in hand
-    const uint32_t loss = (unbankedGold * 15U) / 100U;
-    rep.goldLost        = loss;
-    unbankedGold        = (unbankedGold > loss) ? (unbankedGold - loss) : 0U;
 
     const CardDef* curse = pickRandomCurseCard(data, seed);
     if (curse != nullptr) {
@@ -63,9 +57,10 @@ KnockoutReport WalkOfShame::applyKnockout(uint16_t heroMaxHp,
     }
 
     if (state_.strikes == 1U) {
+        rep.goldLost = vault.deductCarriedPercent(15U);
         std::snprintf(rep.headline, sizeof(rep.headline), "STRIKE 1: ROUGH NIGHT");
         std::snprintf(rep.summary, sizeof(rep.summary),
-                      "Woke at %u HP (-%luG unbanked).\n"
+                      "Woke at %u HP (-%luG carried; vault safe).\n"
                       "Cursed Card added: %s.",
                       static_cast<unsigned>(rep.wakeHp),
                       static_cast<unsigned long>(rep.goldLost),
@@ -73,81 +68,121 @@ KnockoutReport WalkOfShame::applyKnockout(uint16_t heroMaxHp,
     } else if (state_.strikes == 2U) {
         state_.blackEye         = true;
         state_.shopSurchargePct = 25U;
-        rep.lootConfiscated     = true;
-        const uint32_t extra    = (unbankedGold > 10U) ? 10U : unbankedGold;
-        unbankedGold           -= extra;
-        rep.goldLost           += extra;
+        rep.goldLost            = vault.deductCarriedPercent(20U);
+        rep.itemsConfiscated    = vault.confiscateHighestRarity(
+            1U, rep.confiscatedNames, sizeof(rep.confiscatedNames)
+        );
+        if (rep.itemsConfiscated == 0U) {
+            rep.goldLost += vault.deductCarriedFlat(10U);
+        }
 
         std::snprintf(rep.headline, sizeof(rep.headline), "STRIKE 2: BLACK EYE");
-        std::snprintf(rep.summary, sizeof(rep.summary),
-                      "Woke at %u HP (-%luG). Loot confiscated!\n"
-                      "Tavern prices +25%% | Curse: %s.",
-                      static_cast<unsigned>(rep.wakeHp),
-                      static_cast<unsigned long>(rep.goldLost),
-                      rep.curseCardName);
+        if (rep.itemsConfiscated > 0U) {
+            std::snprintf(rep.summary, sizeof(rep.summary),
+                          "Woke at %u HP (-%luG). Confiscated: %s!\n"
+                          "Shop +25%% | Curse: %s.",
+                          static_cast<unsigned>(rep.wakeHp),
+                          static_cast<unsigned long>(rep.goldLost),
+                          rep.confiscatedNames, rep.curseCardName);
+        } else {
+            std::snprintf(rep.summary, sizeof(rep.summary),
+                          "Woke at %u HP (-%luG). Empty bag = extra fine!\n"
+                          "Shop +25%% | Curse: %s.",
+                          static_cast<unsigned>(rep.wakeHp),
+                          static_cast<unsigned long>(rep.goldLost),
+                          rep.curseCardName);
+        }
     } else if (state_.strikes == 3U) {
         state_.blackEye         = true;
-        state_.shopSurchargePct = 25U;
+        state_.shopSurchargePct = 35U;
         state_.dunceCap         = true;
         state_.apPenalty        = 1U;
         rep.dunceCapApplied     = true;
+        rep.goldLost            = vault.deductCarriedPercent(25U);
+        rep.itemsConfiscated    = vault.confiscateHighestRarity(
+            1U, rep.confiscatedNames, sizeof(rep.confiscatedNames)
+        );
 
         std::snprintf(rep.headline, sizeof(rep.headline), "STRIKE 3: DUNCE CAP");
         std::snprintf(rep.summary, sizeof(rep.summary),
-                      "Woke at %u HP (-%luG). Glowing Dunce Cap!\n"
-                      "Max AP reduced by 1 until floor clear or bail.",
+                      "Woke at %u HP (-%luG). Glowing Dunce Cap (-1 AP)!\n"
+                      "Shop +35%% | %s%s",
                       static_cast<unsigned>(rep.wakeHp),
-                      static_cast<unsigned long>(rep.goldLost));
+                      static_cast<unsigned long>(rep.goldLost),
+                      rep.itemsConfiscated > 0U ? "Lost: " : "Backpack spared.",
+                      rep.itemsConfiscated > 0U ? rep.confiscatedNames : "");
     } else {
         state_.blackEye         = true;
-        state_.shopSurchargePct = 25U;
+        state_.shopSurchargePct = 50U;
         state_.dunceCap         = true;
-        state_.apPenalty        = 1U;
+        state_.apPenalty        = (state_.strikes >= 5U) ? 2U : 1U;
         rep.dunceCapApplied     = true;
-        rep.soulDebtAdded       = 50U;
-        state_.soulDebt         = static_cast<uint16_t>(state_.soulDebt + rep.soulDebtAdded);
+        rep.goldLost            = vault.deductCarriedPercent(35U);
+        rep.itemsConfiscated    = vault.confiscateHighestRarity(
+            2U, rep.confiscatedNames, sizeof(rep.confiscatedNames)
+        );
+        rep.soulDebtAdded = static_cast<uint16_t>(50U + (state_.strikes - 4U) * 25U);
+        state_.soulDebt   = static_cast<uint16_t>(state_.soulDebt + rep.soulDebtAdded);
 
-        std::snprintf(rep.headline, sizeof(rep.headline), "STRIKE %u: SOUL-DEBT",
+        std::snprintf(rep.headline, sizeof(rep.headline), "STRIKE %u: REPEAT OFFENDER",
                       static_cast<unsigned>(state_.strikes));
         std::snprintf(rep.summary, sizeof(rep.summary),
-                      "Woke at %u HP (-%luG). +%uG Soul-Debt (Total %uG)!\n"
-                      "Dunce Cap active (-1 AP). Pay bail at Tavern.",
+                      "Woke %u HP (-%luG). +%uG Soul-Debt (Total %uG)!\n"
+                      "Shop +50%% | AP -%u | Lost %u bag item(s).",
                       static_cast<unsigned>(rep.wakeHp),
                       static_cast<unsigned long>(rep.goldLost),
                       static_cast<unsigned>(rep.soulDebtAdded),
-                      static_cast<unsigned>(state_.soulDebt));
+                      static_cast<unsigned>(state_.soulDebt),
+                      static_cast<unsigned>(state_.apPenalty),
+                      static_cast<unsigned>(rep.itemsConfiscated));
     }
 
     return rep;
 }
 
 const CardDef* WalkOfShame::activeCurseCard(const GameData& data) const {
-    if (!state_.hasCurseCard || state_.curseCardId[0] == '\0') {
-        return nullptr;
-    }
+    if (!state_.hasCurseCard || state_.curseCardId[0] == '\0') return nullptr;
     return data.findCardById(state_.curseCardId);
 }
 
 bool WalkOfShame::pardonOnFloorClear() {
-    if (!state_.dunceCap && state_.apPenalty == 0U) {
-        return false;
-    }
+    if (!state_.dunceCap && state_.apPenalty == 0U) return false;
     state_.dunceCap  = false;
     state_.apPenalty = 0U;
     return true;
 }
 
-uint32_t WalkOfShame::penanceCost() const {
-    if (state_.strikes == 0U) {
-        return 0U;
+bool WalkOfShame::reduceShameByBounty() {
+    if (state_.strikes == 0U) return false;
+    if (state_.soulDebt > 0U) {
+        state_.soulDebt = (state_.soulDebt > 25U) ? static_cast<uint16_t>(state_.soulDebt - 25U) : 0U;
     }
-    return static_cast<uint32_t>(state_.strikes) * 20U + state_.soulDebt;
+    --state_.strikes;
+    if (state_.strikes == 0U) {
+        reset();
+    } else if (state_.strikes == 1U) {
+        state_.blackEye         = false;
+        state_.dunceCap         = false;
+        state_.apPenalty        = 0U;
+        state_.shopSurchargePct = 0U;
+    } else if (state_.strikes == 2U) {
+        state_.dunceCap         = false;
+        state_.apPenalty        = 0U;
+        state_.shopSurchargePct = 25U;
+    } else if (state_.strikes == 3U) {
+        state_.apPenalty        = 1U;
+        state_.shopSurchargePct = 35U;
+    }
+    return true;
+}
+
+uint32_t WalkOfShame::penanceCost() const {
+    if (state_.strikes == 0U) return 0U;
+    return static_cast<uint32_t>(state_.strikes) * 25U + state_.soulDebt;
 }
 
 uint8_t WalkOfShame::effectiveMaxAp(uint8_t baseAp) const {
-    if (baseAp <= state_.apPenalty) {
-        return 3U;
-    }
+    if (baseAp <= state_.apPenalty) return 3U;
     const uint8_t reduced = static_cast<uint8_t>(baseAp - state_.apPenalty);
     return (reduced < 3U) ? 3U : reduced;
 }
@@ -161,8 +196,9 @@ void WalkOfShame::formatDockSubtitle(char* buf, size_t bufSize) const {
                       static_cast<unsigned>(state_.strikes),
                       static_cast<unsigned>(state_.soulDebt));
     } else if (state_.dunceCap) {
-        std::snprintf(buf, bufSize, "S%u | Dunce -1AP",
-                      static_cast<unsigned>(state_.strikes));
+        std::snprintf(buf, bufSize, "S%u | Dunce -%uAP",
+                      static_cast<unsigned>(state_.strikes),
+                      static_cast<unsigned>(state_.apPenalty));
     } else {
         std::snprintf(buf, bufSize, "Strikes: %u", static_cast<unsigned>(state_.strikes));
     }
@@ -184,7 +220,7 @@ void WalkOfShame::formatInspectorSummary(char* buf, size_t bufSize) const {
     std::snprintf(buf, bufSize,
                   "Strikes: %u | AP -%u | Shop +%u%%\n"
                   "Dunce Cap: %s | Soul-Debt: %uG\n"
-                  "Tap again to open Penance (%luG).",
+                  "Tap again for Bail (%luG) or clear a Bounty.",
                   static_cast<unsigned>(state_.strikes),
                   static_cast<unsigned>(state_.apPenalty),
                   static_cast<unsigned>(state_.shopSurchargePct),

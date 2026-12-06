@@ -11,6 +11,7 @@
 #include "DisplayDriver.h"
 #include "ExplorationEngine.h"
 #include "GameData.h"
+#include "GearVault.h"
 #include "IsoRenderer.h"
 #include "Protocol.h"
 #include "RtcClock.h"
@@ -26,7 +27,7 @@ constexpr uint32_t kHeartbeatIntervalMs  = 2000;
 constexpr uint32_t kClockIntervalMs      = 1000;
 constexpr uint32_t kConfigSaveDebounceMs = 2500;
 constexpr uint32_t kWalkStepIntervalMs   = 160;
-constexpr uint8_t  kMaxTorchFuel         = 8;
+constexpr uint8_t  kBaseMaxTorchFuel     = 8;
 constexpr size_t   kSerialCmdBufSize     = 128;
 
 uint32_t g_nodeId              = 0;
@@ -42,11 +43,11 @@ uint8_t  g_torchRadius         = 2;
 uint8_t  g_floorNum            = 1;
 uint8_t  g_roomNum             = 1;
 uint16_t g_heroWakeHp          = 0;
-uint32_t g_bonusGold           = 0;
-uint32_t g_spentGold           = 0;
 uint32_t g_rngCounter          = 1;
 int8_t   g_armedCardSlot       = -1;
 int8_t   g_activeTavernModal   = -1;
+uint8_t  g_bagCursor           = 0;
+uint8_t  g_sortModeIdx         = 0;
 bool     g_roomClearedRewarded = false;
 bool     g_configSavePending   = false;
 uint32_t g_configSaveRequestMs = 0;
@@ -56,6 +57,7 @@ sunkpint::AppConfig       g_config;
 sunkpint::RtcClock        g_rtc;
 sunkpint::AudioEngine     g_audio;
 sunkpint::GameData        g_gameData;
+sunkpint::GearVault       g_vault;
 sunkpint::UiShell         g_ui;
 sunkpint::IsoRenderer     g_iso;
 sunkpint::IsoRoomState    g_room{};
@@ -90,15 +92,37 @@ uint32_t makeSeed() {
 
 uint8_t maxApForActiveClass() {
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const uint8_t baseAp = (cls != nullptr) ? cls->baseAp : 6U;
-    return g_shame.effectiveMaxAp(baseAp);
+    return g_shame.effectiveMaxAp((cls != nullptr) ? cls->baseAp : 6U);
 }
 
-uint32_t totalGold() {
-    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const uint32_t base  = (cls != nullptr) ? cls->startGold : 50U;
-    const uint32_t gross = base + g_bonusGold;
-    return (gross > g_spentGold) ? (gross - g_spentGold) : 0U;
+uint16_t maxHpForActiveClass() {
+    const sunkpint::ClassDef* cls   = g_gameData.classAt(g_activeClassIdx);
+    const int32_t base              = (cls != nullptr) ? cls->baseHp : 24;
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    const int32_t total             = base + t.bonusHp;
+    return (total < 10) ? 10U : static_cast<uint16_t>(total);
+}
+
+int8_t d20BonusForActiveClass() {
+    const sunkpint::ClassDef* cls    = g_gameData.classAt(g_activeClassIdx);
+    const int16_t base               = (cls != nullptr) ? cls->d20Bonus : 0;
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    const int16_t total              = base + t.bonusD20;
+    if (total > 12) return 12;
+    if (total < -10) return -10;
+    return static_cast<int8_t>(total);
+}
+
+uint8_t maxTorchFuel() {
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    const int16_t cap                = static_cast<int16_t>(kBaseMaxTorchFuel) + (t.bonusTorch > 0 ? t.bonusTorch : 0);
+    return (cap > 12) ? 12U : static_cast<uint8_t>(cap);
+}
+
+uint8_t permanentBonusDmg() {
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    const int16_t dmg                = static_cast<int16_t>(g_tavern.forgeBonusDmg()) + t.bonusDmg;
+    return (dmg > 0) ? static_cast<uint8_t>(dmg > 20 ? 20 : dmg) : 0U;
 }
 
 uint8_t radiusFromTorchFuel(uint8_t fuel) {
@@ -174,16 +198,16 @@ void rebuildDungeonHand() {
 
 void refreshDungeonHud() {
     if (!g_displayReady) return;
-    char badge[52];
+    char badge[56];
     if (g_combatState.block > 0U) {
         std::snprintf(badge, sizeof(badge), "F%u-R%u | TORCH %u/%u | BLK %u",
                       static_cast<unsigned>(g_room.floorNum), static_cast<unsigned>(g_room.roomNum),
-                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(kMaxTorchFuel),
+                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
                       static_cast<unsigned>(g_combatState.block));
     } else {
         std::snprintf(badge, sizeof(badge), "CELLAR F%u-R%u | TORCH %u/%u (R%u)",
                       static_cast<unsigned>(g_room.floorNum), static_cast<unsigned>(g_room.roomNum),
-                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(kMaxTorchFuel),
+                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
                       static_cast<unsigned>(g_room.torchRadius));
     }
     g_ui.setDungeonRoomBadge(badge);
@@ -230,17 +254,18 @@ void refreshTopBar() {
     const sunkpint::AppConfigData& cfg = g_config.data();
     const sunkpint::ClassDef* cls      = g_gameData.classAt(g_activeClassIdx);
     const bool hasHero                 = (g_room.entityCount > 0U);
+    const uint16_t maxHp               = maxHpForActiveClass();
 
     sunkpint::TopBarState bar{};
     bar.isMaster = g_config.isMaster();
     bar.seatId   = cfg.seatId;
     std::snprintf(bar.heroName, sizeof(bar.heroName), "%.23s",
                   (cls != nullptr) ? cls->name : (cfg.deviceName[0] ? cfg.deviceName : "Keg-Knight"));
-    bar.maxHp = hasHero ? g_room.entities[0].maxHp : (cls ? cls->baseHp : 24U);
-    bar.hp    = hasHero ? g_room.entities[0].hp : bar.maxHp;
+    bar.maxHp = maxHp;
+    bar.hp    = hasHero ? (g_room.entities[0].hp > maxHp ? maxHp : g_room.entities[0].hp) : maxHp;
     bar.ap    = g_currentAp;
     bar.maxAp = maxApForActiveClass();
-    bar.gold  = totalGold();
+    bar.gold  = g_vault.totalGold();
     bar.muted = g_audioReady ? g_audio.isMuted() : cfg.muted;
     g_ui.updateTopBar(bar);
 }
@@ -256,13 +281,17 @@ void buildProceduralRoom(bool resetDelve) {
     g_armedCardSlot       = -1;
     g_roomClearedRewarded = false;
     g_combatState.resetForRoom();
-    g_combatState.bonusDamage = g_tavern.forgeBonusDmg();
+
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    g_combatState.bonusDamage = permanentBonusDmg();
+    g_combatState.block       = (t.bonusBlock > 0) ? static_cast<uint8_t>(t.bonusBlock) : 0U;
 
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const uint16_t maxHp = (cls != nullptr) ? cls->baseHp : 24U;
+    const uint16_t maxHp = maxHpForActiveClass();
     uint16_t curHp       = (g_room.entityCount > 0U && !resetDelve && g_room.entities[0].alive)
                                ? g_room.entities[0].hp
                                : ((g_heroWakeHp > 0U) ? g_heroWakeHp : maxHp);
+    if (curHp > maxHp) curHp = maxHp;
     if (resetDelve) {
         g_floorNum   = 1U;
         g_roomNum    = 1U;
@@ -283,23 +312,82 @@ void buildProceduralRoom(bool resetDelve) {
     if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
 }
 
+void grantProceduralDrop(bool isBossDrop) {
+    const sunkpint::GearItem item = g_vault.rollLoot(g_floorNum, isBossDrop, makeSeed());
+    if (!item.valid) return;
+    if (g_vault.addToBackpack(item)) {
+        g_tavern.addGossip("Looted: %s!", item.name);
+        Serial.printf("[LOOT] Added to Backpack (%u/%u): %s (%uG)\n",
+                      static_cast<unsigned>(g_vault.backpackCount()),
+                      static_cast<unsigned>(sunkpint::kBackpackCapacity),
+                      item.name, static_cast<unsigned>(item.goldValue));
+    } else {
+        g_vault.addCarriedGold(item.goldValue);
+        g_tavern.addGossip("Bag full! Auto-sold %s (+%uG).", item.name, static_cast<unsigned>(item.goldValue));
+    }
+    refreshTavernDockUi();
+}
+
+void openBackpackModal() {
+    g_activeTavernModal = 10;
+    const uint8_t count = g_vault.backpackCount();
+    if (count > 0U && g_bagCursor >= count) g_bagCursor = 0U;
+
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    char body[420];
+    if (count == 0U) {
+        std::snprintf(body, sizeof(body),
+                      "GOLD: %luG Carried  |  %luG Vaulted (Safe)\n"
+                      "EQUIPPED BONUS: DMG %+d | HP %+d | BLK %+d | d20 %+d\n"
+                      "BACKPACK: 0/%u  |  FOOTLOCKER: %u/%u (Safe)\n\n"
+                      "Backpack is empty. Pry chests or slay bosses for gear!",
+                      static_cast<unsigned long>(g_vault.carriedGold()),
+                      static_cast<unsigned long>(g_vault.vaultedGold()),
+                      static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
+                      static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
+                      static_cast<unsigned>(sunkpint::kBackpackCapacity),
+                      static_cast<unsigned>(g_vault.footlockerCount()),
+                      static_cast<unsigned>(sunkpint::kFootlockerCap));
+        const char* labels[3] = {"BANK ALL", nullptr, nullptr};
+        const bool enabled[3] = {g_vault.carriedGold() > 0U, false, false};
+        g_ui.openTavernModal("BACKPACK & VAULT", body, sunkpint::UiColors::kGold, labels, enabled, 1U);
+        return;
+    }
+
+    const sunkpint::GearItem* item = g_vault.backpackAt(g_bagCursor);
+    char stats[96];
+    sunkpint::GearVault::formatItemStats(*item, stats, sizeof(stats));
+    std::snprintf(body, sizeof(body),
+                  "GOLD: %luG Carried | %luG Vaulted  |  LOCKER: %u/%u\n"
+                  "EQUIPPED: DMG %+d | HP %+d | BLK %+d | d20 %+d\n\n"
+                  "ITEM %u/%u: %s\n%s",
+                  static_cast<unsigned long>(g_vault.carriedGold()),
+                  static_cast<unsigned long>(g_vault.vaultedGold()),
+                  static_cast<unsigned>(g_vault.footlockerCount()),
+                  static_cast<unsigned>(sunkpint::kFootlockerCap),
+                  static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
+                  static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
+                  static_cast<unsigned>(g_bagCursor + 1U), static_cast<unsigned>(count),
+                  item->name, stats);
+
+    const char* labels[3] = {"EQUIP", "STASH", "NEXT >"};
+    const bool enabled[3] = {true, g_vault.footlockerCount() < sunkpint::kFootlockerCap, count > 1U};
+    g_ui.openTavernModal("BACKPACK & VAULT", body, sunkpint::UiColors::kGold, labels, enabled, 3U);
+}
+
 void openTavernScreen(uint8_t slotIdx) {
     g_activeTavernModal = static_cast<int8_t>(slotIdx);
     char body[420];
 
     if (slotIdx == 0U) {
         g_tavern.formatBountyBody(body, sizeof(body));
-        const bool complete = g_tavern.isBountyComplete();
-        const char* labels[3] = {
-            complete ? "CLAIM GOLD" : "PESTS",
-            "DELVER",
-            "CHESTS"
-        };
+        const bool complete   = g_tavern.isBountyComplete();
+        const char* labels[3] = {complete ? "CLAIM GOLD" : "PESTS", "DELVER", "CHESTS"};
         const bool enabled[3] = {true, true, true};
         g_ui.openTavernModal("BOUNTY BOARD", body, sunkpint::UiColors::kGold, labels, enabled, 3U);
     } else if (slotIdx == 1U) {
         const uint8_t sur = g_shame.state().shopSurchargePct;
-        const uint32_t g  = totalGold();
+        const uint32_t g  = g_vault.totalGold();
         g_tavern.formatShopBody(body, sizeof(body), sur);
 
         char l0[24], l1[24], l2[24];
@@ -311,23 +399,23 @@ void openTavernScreen(uint8_t slotIdx) {
         std::snprintf(l2, sizeof(l2), "FORGE %luG", static_cast<unsigned long>(p2));
         const char* labels[3] = {l0, l1, l2};
 
-        const bool needHp    = (g_room.entityCount > 0U && g_room.entities[0].hp < g_room.entities[0].maxHp);
-        const bool needTorch = (g_torchFuel < kMaxTorchFuel);
+        const bool needHp    = (g_room.entityCount > 0U && g_room.entities[0].hp < maxHpForActiveClass());
+        const bool needTorch = (g_torchFuel < maxTorchFuel());
         const bool needForge = (g_tavern.forgeBonusDmg() < 3U);
         const bool enabled[3] = {needHp && (g >= p0), needTorch && (g >= p1), needForge && (g >= p2)};
         g_ui.openTavernModal("FORGE & BREW", body, sunkpint::UiColors::kEmerald, labels, enabled, 3U);
     } else {
         g_tavern.formatGossipBody(body, sizeof(body));
-        g_ui.openTavernModal("TAVERN GOSSIP", body, sunkpint::UiColors::kArcane, nullptr, nullptr, 0U);
+        const char* labels[3] = {"BANK ALL", "BACKPACK >", nullptr};
+        const bool enabled[3] = {g_vault.carriedGold() > 0U, true, false};
+        g_ui.openTavernModal("TAVERN GOSSIP", body, sunkpint::UiColors::kArcane, labels, enabled, 2U);
     }
 }
 
 void triggerRandomEncounter() {
-    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const int8_t bonus = (cls != nullptr) ? cls->d20Bonus : 0;
-    g_activeEncounter  = &sunkpint::ExplorationEngine::pickEncounter(makeSeed());
+    g_activeEncounter = &sunkpint::ExplorationEngine::pickEncounter(makeSeed());
     sunkpint::ExplorationEngine::shuffleChoiceOrder(g_encChoiceOrder, makeSeed());
-    g_ui.openEncounterModal(*g_activeEncounter, g_encChoiceOrder, bonus);
+    g_ui.openEncounterModal(*g_activeEncounter, g_encChoiceOrder, d20BonusForActiveClass());
     if (g_audioReady) g_audio.playTone(520, 45);
 }
 
@@ -362,7 +450,8 @@ void breachToNextRoom(bool allowEncounter) {
 void syncActiveClassToUi() {
     const uint8_t total = g_gameData.classCount();
     if (total == 0U || g_activeClassIdx >= total) g_activeClassIdx = 0U;
-    g_bonusGold = 0U; g_spentGold = 0U;
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    g_vault.resetCharacter((cls != nullptr) ? cls->startGold : 50U);
     g_shame.reset();
     g_tavern.reset();
     g_currentAp = maxApForActiveClass();
@@ -370,7 +459,7 @@ void syncActiveClassToUi() {
     rebuildDungeonHand();
 
     if (g_displayReady) {
-        g_ui.setActiveClass(g_gameData.classAt(g_activeClassIdx), g_activeClassIdx, total);
+        g_ui.setActiveClass(cls, g_activeClassIdx, total);
         refreshTavernDockUi();
         refreshTopBar();
     }
@@ -412,6 +501,7 @@ void reloadAllFromFs(bool forceReseed) {
     g_fsMounted  = g_storage.begin();
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, forceReseed);
+    g_vault.loadTables(g_storage, forceReseed);
     restoreClassFromConfig();
     applyConfigBrightness();
     applyConfigAudio();
@@ -433,12 +523,13 @@ void applyShellModeHooks(sunkpint::ShellMode mode) {
 }
 
 void triggerHeroKnockout() {
-    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const uint16_t maxHp = (cls != nullptr) ? cls->baseHp : 24U;
-    const sunkpint::KnockoutReport rep = g_shame.applyKnockout(maxHp, g_bonusGold, g_gameData, makeSeed());
+    const uint16_t maxHp = maxHpForActiveClass();
+    const sunkpint::KnockoutReport rep = g_shame.applyKnockout(maxHp, g_vault, g_gameData, makeSeed());
 
-    g_tavern.addGossip("Walk of Shame Strike %u (-%luG).",
-                       static_cast<unsigned>(rep.strikeNum), static_cast<unsigned long>(rep.goldLost));
+    g_tavern.addGossip("Walk of Shame S%u (-%luG, -%u item).",
+                       static_cast<unsigned>(rep.strikeNum),
+                       static_cast<unsigned long>(rep.goldLost),
+                       static_cast<unsigned>(rep.itemsConfiscated));
     g_heroWakeHp = rep.wakeHp;
     buildProceduralRoom(true);
     rebuildDungeonHand();
@@ -448,7 +539,7 @@ void triggerHeroKnockout() {
     refreshTopBar();
 
     const uint32_t cost = g_shame.penanceCost();
-    g_ui.openShameModal(rep.headline, rep.summary, cost, totalGold() >= cost);
+    g_ui.openShameModal(rep.headline, rep.summary, cost, g_vault.totalGold() >= cost);
     if (g_audioReady) g_audio.playTone(175, 160);
 }
 
@@ -466,13 +557,11 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
         return false;
     }
 
-    // Preserve permanent Forge Whetstone bonus floor after each attack
-    if (g_combatState.bonusDamage < g_tavern.forgeBonusDmg()) {
-        g_combatState.bonusDamage = g_tavern.forgeBonusDmg();
-    }
+    const uint8_t permDmg = permanentBonusDmg();
+    if (g_combatState.bonusDamage < permDmg) g_combatState.bonusDamage = permDmg;
 
     g_armedCardSlot = -1;
-    g_bonusGold    += res.goldEarned;
+    g_vault.addCarriedGold(res.goldEarned);
     setDungeonAp(static_cast<uint8_t>(g_currentAp - card->apCost));
     g_ui.animateCardPlay(slotIdx, true);
 
@@ -503,11 +592,12 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
 
     if (!g_roomClearedRewarded && sunkpint::CombatEngine::isRoomCleared(g_room)) {
         g_roomClearedRewarded = true;
-        g_bonusGold          += 20U;
-        g_tavern.addGossip("Cleared F%u-R%u for +20G bonus!",
+        g_vault.addCarriedGold(20U);
+        grantProceduralDrop(g_roomNum >= 4U);
+        g_tavern.addGossip("Cleared F%u-R%u (+20G + loot)!",
                            static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
         refreshTavernDockUi();
-        g_ui.setInspectorText("ROOM CLEARED!", "All foes slain! +20G bonus.\nLoot & breach the cellar door!");
+        g_ui.setInspectorText("ROOM CLEARED!", "All foes slain! +20G & gear drop!\nCheck Backpack at Tavern.");
         if (g_audioReady) g_audio.playTestChime();
     } else {
         g_ui.setInspectorText(card->name, res.summary);
@@ -583,10 +673,12 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
         const int8_t entIdx = sunkpint::IsoRenderer::findEntityAt(g_room, col, row);
 
         if (entIdx == 0) {
-            std::snprintf(body, sizeof(body), "Tile (%u,%u) | BLK %u%s",
+            std::snprintf(body, sizeof(body), "Tile (%u,%u) | BLK %u | Bag %u/%u%s",
                           static_cast<unsigned>(col), static_cast<unsigned>(row),
                           static_cast<unsigned>(g_combatState.block),
-                          hero.dunceCap ? "\n[DUNCE CAP ACTIVE]" : "");
+                          static_cast<unsigned>(g_vault.backpackCount()),
+                          static_cast<unsigned>(sunkpint::kBackpackCapacity),
+                          hero.dunceCap ? "\n[DUNCE CAP]" : "");
             g_ui.setInspectorText(hero.name, body);
             if (g_audioReady) g_audio.playTone(560, 30);
         } else if (entIdx > 0 && vis == sunkpint::IsoVisibility::kLit) {
@@ -602,13 +694,14 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
             if (g_audioReady) g_audio.playTone(740, 55);
         } else if (dist == 1U && g_room.tiles[row][col] == sunkpint::IsoTileType::kChestClosed) {
             g_room.tiles[row][col] = sunkpint::IsoTileType::kChestOpen;
-            g_bonusGold += 15U;
+            g_vault.addCarriedGold(15U);
             g_tavern.recordBountyProgress(sunkpint::BountyKind::kOpenChests, 1U);
+            if ((makeSeed() % 100U) < 60U) grantProceduralDrop(false);
             g_tavern.addGossip("Looted brass chest in F%u-R%u (+15G).",
                                static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
             refreshTavernDockUi();
             refreshTopBar();
-            g_ui.setInspectorText("LOOT CHEST", "Pried open the brass chest!\nPocketed +15 unbanked gold.");
+            g_ui.setInspectorText("LOOT CHEST", "Pried open the brass chest!\nPocketed +15G & checked for gear.");
             g_iso.showPopup(col, row, "+15G!", sunkpint::UiColors::kGold);
             if (g_audioReady) g_audio.playTone(880, 60);
         } else if (dist == 1U && g_room.tiles[row][col] == sunkpint::IsoTileType::kDoorClosed) {
@@ -636,10 +729,9 @@ void onShellEncounterChoice(uint8_t buttonIdx) {
     if (g_activeEncounter == nullptr || g_room.entityCount == 0U ||
         buttonIdx >= sunkpint::kEncounterChoiceCount) return;
 
-    const uint8_t trueChoiceIdx   = g_encChoiceOrder[buttonIdx];
-    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    const uint8_t trueChoiceIdx = g_encChoiceOrder[buttonIdx];
     const sunkpint::EncounterOutcome out = sunkpint::ExplorationEngine::resolveChoice(
-        *g_activeEncounter, trueChoiceIdx, (cls != nullptr) ? cls->d20Bonus : 0, makeSeed()
+        *g_activeEncounter, trueChoiceIdx, d20BonusForActiveClass(), makeSeed()
     );
 
     sunkpint::IsoEntity& hero = g_room.entities[0];
@@ -648,12 +740,13 @@ void onShellEncounterChoice(uint8_t buttonIdx) {
     if (nextHp > hero.maxHp) nextHp = hero.maxHp;
     hero.hp = static_cast<uint16_t>(nextHp);
 
-    int32_t nextGold = static_cast<int32_t>(g_bonusGold) + out.goldDelta;
-    g_bonusGold = (nextGold > 0) ? static_cast<uint32_t>(nextGold) : 0U;
+    if (out.goldDelta > 0)      g_vault.addCarriedGold(static_cast<uint32_t>(out.goldDelta));
+    else if (out.goldDelta < 0) g_vault.deductCarriedFlat(static_cast<uint32_t>(-out.goldDelta));
 
     int32_t nextTorch = static_cast<int32_t>(g_torchFuel) + out.torchDelta;
+    const uint8_t tCap = maxTorchFuel();
     if (nextTorch < 1) nextTorch = 1;
-    if (nextTorch > kMaxTorchFuel) nextTorch = kMaxTorchFuel;
+    if (nextTorch > tCap) nextTorch = tCap;
     g_torchFuel = static_cast<uint8_t>(nextTorch);
     g_torchRadius = radiusFromTorchFuel(g_torchFuel);
     g_room.torchRadius = g_torchRadius;
@@ -680,45 +773,81 @@ void onShellTavernModalAction(uint8_t actionIdx) {
     if (g_activeTavernModal == 0) {
         if (actionIdx == 0U && g_tavern.isBountyComplete()) {
             const uint16_t reward = g_tavern.claimBountyReward();
-            g_bonusGold += reward;
-            g_ui.setInspectorText("BOUNTY CLAIMED!", "Gold added to your pouch.\nPick a fresh contract!");
+            g_vault.addCarriedGold(reward);
+            const bool relieved = g_shame.reduceShameByBounty();
+            if (relieved) {
+                g_tavern.addGossip("Penance Bounty shaved off 1 Strike!");
+                rebuildDungeonHand();
+            }
+            g_ui.setInspectorText("BOUNTY CLAIMED!", relieved ? "Gold added & 1 Strike cleared!" : "Gold added to your pouch.");
             if (g_audioReady) g_audio.playTestChime();
         } else {
             g_tavern.acceptBounty(actionIdx);
             g_ui.setInspectorText("CONTRACT SIGNED", sunkpint::TavernHub::bountyDef(actionIdx).desc);
             if (g_audioReady) g_audio.playTone(700, 50);
         }
-        refreshTavernDockUi();
-        refreshTopBar();
+        refreshTavernDockUi(); refreshTopBar();
         openTavernScreen(0U);
     } else if (g_activeTavernModal == 1) {
         const uint8_t  sur   = g_shame.state().shopSurchargePct;
         const uint32_t price = sunkpint::TavernHub::shopItemPrice(actionIdx, sur);
-        if (totalGold() < price) return;
+        if (!g_vault.spendGold(price)) return;
 
         if (actionIdx == 0U && g_room.entityCount > 0U) {
-            g_spentGold          += price;
-            g_room.entities[0].hp = g_room.entities[0].maxHp;
-            g_heroWakeHp          = 0U;
+            g_room.entities[0].maxHp = maxHpForActiveClass();
+            g_room.entities[0].hp    = g_room.entities[0].maxHp;
+            g_heroWakeHp             = 0U;
             g_tavern.addGossip("Bought Tavern Stew (-%luG). Full HP!", static_cast<unsigned long>(price));
         } else if (actionIdx == 1U) {
-            g_spentGold       += price;
-            g_torchFuel        = kMaxTorchFuel;
+            g_torchFuel        = maxTorchFuel();
             g_torchRadius      = radiusFromTorchFuel(g_torchFuel);
             g_room.torchRadius = g_torchRadius;
-            g_tavern.addGossip("Refilled Torch 8/8 (-%luG).", static_cast<unsigned long>(price));
+            g_tavern.addGossip("Refilled Torch (-%luG).", static_cast<unsigned long>(price));
         } else if (actionIdx == 2U && g_tavern.forgeBonusDmg() < 3U) {
-            g_spentGold += price;
             g_tavern.addForgeBonusDmg(1U);
-            if (g_combatState.bonusDamage < g_tavern.forgeBonusDmg()) {
-                g_combatState.bonusDamage = g_tavern.forgeBonusDmg();
-            }
+            g_combatState.bonusDamage = permanentBonusDmg();
             g_tavern.addGossip("Honed blade at Forge (+%u DMG).", static_cast<unsigned>(g_tavern.forgeBonusDmg()));
         }
         if (g_audioReady) g_audio.playTone(760, 55);
-        refreshTavernDockUi();
-        refreshTopBar();
+        refreshTavernDockUi(); refreshTopBar();
         openTavernScreen(1U);
+    } else if (g_activeTavernModal == 2) {
+        if (actionIdx == 0U) {
+            const uint32_t moved = g_vault.bankAllGold();
+            if (moved > 0U) {
+                g_tavern.addGossip("Banked %luG into Tavern Vault.", static_cast<unsigned long>(moved));
+                if (g_audioReady) g_audio.playTestChime();
+            }
+            refreshTavernDockUi(); refreshTopBar();
+            openTavernScreen(2U);
+        } else if (actionIdx == 1U) {
+            if (g_audioReady) g_audio.playTone(620, 40);
+            openBackpackModal();
+        }
+    } else if (g_activeTavernModal == 10) {
+        if (g_vault.backpackCount() == 0U) {
+            if (actionIdx == 0U) {
+                const uint32_t moved = g_vault.bankAllGold();
+                if (moved > 0U) g_tavern.addGossip("Banked %luG into Tavern Vault.", static_cast<unsigned long>(moved));
+                if (g_audioReady) g_audio.playTestChime();
+            }
+        } else if (actionIdx == 0U) {
+            if (g_vault.equipFromBackpack(g_bagCursor)) {
+                if (g_room.entityCount > 0U) g_room.entities[0].maxHp = maxHpForActiveClass();
+                g_combatState.bonusDamage = permanentBonusDmg();
+                if (g_audioReady) g_audio.playTone(780, 50);
+            }
+        } else if (actionIdx == 1U) {
+            if (g_vault.moveToFootlocker(g_bagCursor)) {
+                g_tavern.addGossip("Stashed item in Tavern Footlocker.");
+                if (g_audioReady) g_audio.playTone(660, 45);
+            }
+        } else if (actionIdx == 2U) {
+            g_bagCursor = static_cast<uint8_t>((g_bagCursor + 1U) % g_vault.backpackCount());
+            if (g_audioReady) g_audio.playTone(540, 30);
+        }
+        refreshTavernDockUi(); refreshTopBar();
+        openBackpackModal();
     }
     refreshDiagnosticsPanel();
 }
@@ -729,18 +858,18 @@ void onShellShameOpened() {
     g_shame.formatInspectorSummary(body, sizeof(body));
     const uint32_t cost = g_shame.penanceCost();
     g_ui.openShameModal(g_shame.state().strikes > 0U ? "WALK OF SHAME" : "CLEAN RECORD",
-                        body, cost, totalGold() >= cost);
+                        body, cost, g_vault.totalGold() >= cost);
 }
 
 void onShellPayPenance() {
     ++g_tapCount;
     const uint32_t cost = g_shame.penanceCost();
-    if (cost == 0U || totalGold() < cost) return;
+    if (cost == 0U || !g_vault.spendGold(cost)) return;
 
-    g_spentGold += cost;
     g_shame.reset();
     g_heroWakeHp = 0U;
     if (g_room.entityCount > 0U) {
+        g_room.entities[0].maxHp    = maxHpForActiveClass();
         g_room.entities[0].hp       = g_room.entities[0].maxHp;
         g_room.entities[0].dunceCap = false;
     }
@@ -892,6 +1021,21 @@ const char* skipSpaces(const char* p) {
     return p;
 }
 
+void printBagToSerial() {
+    Serial.printf("[VAULT] Carried=%luG | Vaulted=%luG | Bag=%u/%u | Locker=%u/%u\n",
+                  static_cast<unsigned long>(g_vault.carriedGold()),
+                  static_cast<unsigned long>(g_vault.vaultedGold()),
+                  static_cast<unsigned>(g_vault.backpackCount()),
+                  static_cast<unsigned>(sunkpint::kBackpackCapacity),
+                  static_cast<unsigned>(g_vault.footlockerCount()),
+                  static_cast<unsigned>(sunkpint::kFootlockerCap));
+    for (uint8_t i = 0; i < g_vault.backpackCount(); ++i) {
+        const sunkpint::GearItem* it = g_vault.backpackAt(i);
+        char st[96]; sunkpint::GearVault::formatItemStats(*it, st, sizeof(st));
+        Serial.printf("  BAG[%u] %s | %s\n", static_cast<unsigned>(i), it->name, st);
+    }
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
@@ -905,10 +1049,23 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "ROLL") && line[4] == '\0')    { triggerRandomEncounter(); return; }
     if (startsWithIgnoreCase(line, "KO") && line[2] == '\0')      { triggerHeroKnockout(); return; }
     if (startsWithIgnoreCase(line, "PENANCE") && line[7] == '\0') { onShellPayPenance(); return; }
+    if (startsWithIgnoreCase(line, "LOOT") && line[4] == '\0')    { grantProceduralDrop(false); refreshTopBar(); return; }
+    if (startsWithIgnoreCase(line, "BANK") && line[4] == '\0')    {
+        const uint32_t m = g_vault.bankAllGold();
+        Serial.printf("[VAULT] Banked %luG -> Vaulted=%luG\n", static_cast<unsigned long>(m), static_cast<unsigned long>(g_vault.vaultedGold()));
+        refreshTopBar(); return;
+    }
+    if (startsWithIgnoreCase(line, "BAG") && line[3] == '\0')     { printBagToSerial(); return; }
+    if (startsWithIgnoreCase(line, "SORT") && line[4] == '\0')    {
+        g_sortModeIdx = static_cast<uint8_t>((g_sortModeIdx + 1U) % 4U);
+        const auto m = static_cast<sunkpint::GearSortMode>(g_sortModeIdx);
+        g_vault.sortBackpack(m);
+        Serial.printf("[VAULT] Sorted backpack by %s\n", sunkpint::GearVault::sortModeName(m));
+        return;
+    }
     if (startsWithIgnoreCase(line, "GOSSIP") && line[6] == '\0')  {
         char logBuf[420]; g_tavern.formatGossipBody(logBuf, sizeof(logBuf));
-        Serial.printf("[TAVERN GOSSIP]\n%s\n", logBuf);
-        return;
+        Serial.printf("[TAVERN GOSSIP]\n%s\n", logBuf); return;
     }
     if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0')  { reloadAllFromFs(true); return; }
     if (startsWithIgnoreCase(line, "MUTE") && line[4] == '\0')    { onShellMuteToggled(); return; }
@@ -949,7 +1106,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG [1-5] | MODE tavern|dungeon | DIAG | RESEED | TIME | I2CSCAN | MUTE | STOP");
+    Serial.println("[CLI] LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -974,6 +1131,7 @@ void setup() {
     g_fsMounted  = g_storage.begin();
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, false);
+    g_vault.loadTables(g_storage, false);
     restoreClassFromConfig();
     applyConfigBrightness();
 
