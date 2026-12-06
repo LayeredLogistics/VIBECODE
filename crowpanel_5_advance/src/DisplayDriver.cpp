@@ -1,12 +1,15 @@
 #include "DisplayDriver.h"
 
 #include <Wire.h>
+#include <esp_heap_caps.h>
 
 namespace DisplayDriver {
 
 namespace {
 
-constexpr uint16_t kLvglBufLines       = 60;
+// 20 lines x 800 px x 2 B = 32 KB per buffer (64 KB total in internal DMA SRAM)
+// Eliminates PSRAM-to-PSRAM contention with the 14 MHz RGB565 LCD GDMA scanout.
+constexpr uint16_t kLvglBufLines       = 20;
 constexpr uint8_t  kBacklightOffVal    = 245;  // Values >245 are reserved for buzzer/amp/ctrl commands
 constexpr uint8_t  kBacklightBootSafe  = 0x10; // Bright on both V1.0/1.1 (0x05-0x10) & V1.2/1.3 (0-245 inv)
 constexpr uint8_t  kAmpEnableVal       = 248;  // STC8H1K28 speaker amplifier ON
@@ -188,10 +191,20 @@ bool init() {
     const size_t bufPixels = static_cast<size_t>(SCREEN_WIDTH) * kLvglBufLines;
     const size_t bufBytes  = bufPixels * sizeof(lv_color_t);
 
-    g_buf1 = static_cast<lv_color_t*>(ps_malloc(bufBytes));
-    g_buf2 = static_cast<lv_color_t*>(ps_malloc(bufBytes));
+    // Prefer internal DMA SRAM to avoid PSRAM bus contention with RGB LCD GDMA
+    g_buf1 = static_cast<lv_color_t*>(heap_caps_malloc(bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+    g_buf2 = static_cast<lv_color_t*>(heap_caps_malloc(bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+    bool inInternalSram = (g_buf1 != nullptr && g_buf2 != nullptr);
+
+    if (!inInternalSram) {
+        if (g_buf1 != nullptr) { std::free(g_buf1); g_buf1 = nullptr; }
+        if (g_buf2 != nullptr) { std::free(g_buf2); g_buf2 = nullptr; }
+        g_buf1 = static_cast<lv_color_t*>(ps_malloc(bufBytes));
+        g_buf2 = static_cast<lv_color_t*>(ps_malloc(bufBytes));
+    }
+
     if (g_buf1 == nullptr || g_buf2 == nullptr) {
-        Serial.println("[DisplayDriver] ERROR: Failed to allocate PSRAM LVGL buffers.");
+        Serial.println("[DisplayDriver] ERROR: Failed to allocate LVGL draw buffers.");
         return false;
     }
 
@@ -209,7 +222,9 @@ bool init() {
     g_indevDrv.read_cb = lvglTouchReadCb;
     lv_indev_drv_register(&g_indevDrv);
 
-    Serial.println("[DisplayDriver] CrowPanel Advance 5.0 (800x480 RGB + 0x30 BL/AMP + GT911) ready.");
+    Serial.printf("[DisplayDriver] CrowPanel Advance 5.0 ready (LVGL 800x%u x2 in %s).\n",
+                  static_cast<unsigned>(kLvglBufLines),
+                  inInternalSram ? "Internal DMA SRAM" : "PSRAM");
     return true;
 }
 

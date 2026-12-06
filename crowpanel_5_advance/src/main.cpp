@@ -94,6 +94,16 @@ uint32_t makeSeed() {
     return (micros() ^ (g_nodeId * 2654435761UL) ^ (++g_rngCounter * 2246822519UL)) | 1UL;
 }
 
+sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
+    void* mem = ps_calloc(1, sizeof(sunkpint::HeroSaveSnapshot));
+    if (mem == nullptr) mem = std::calloc(1, sizeof(sunkpint::HeroSaveSnapshot));
+    if (mem == nullptr) return nullptr;
+    auto* snap         = static_cast<sunkpint::HeroSaveSnapshot*>(mem);
+    snap->version      = sunkpint::kSaveSchemaVersion;
+    snap->activeBounty = -1;
+    return snap;
+}
+
 uint8_t maxApForActiveClass() {
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     return g_shame.effectiveMaxAp((cls != nullptr) ? cls->baseAp : 6U);
@@ -178,37 +188,44 @@ void scheduleHeroSave()  { g_heroSavePending   = true; g_heroSaveRequestMs   = m
 
 bool saveHeroNow() {
     if (!g_fsMounted) return false;
-    sunkpint::HeroSaveSnapshot snap{};
+    sunkpint::HeroSaveSnapshot* snap = allocSaveSnapshot();
+    if (snap == nullptr) {
+        Serial.println("[SAVE] ERROR: Failed to allocate HeroSaveSnapshot in PSRAM.");
+        return false;
+    }
+
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    std::snprintf(snap.classId, sizeof(snap.classId), "%s", (cls != nullptr) ? cls->id : "keg_knight");
-    snap.floorNum       = g_floorNum;
-    snap.roomNum        = g_roomNum;
-    snap.torchFuel      = g_torchFuel;
-    snap.heroHp         = (g_room.entityCount > 0U) ? g_room.entities[0].hp : maxHpForActiveClass();
-    snap.heroWakeHp     = g_heroWakeHp;
-    snap.carriedGold    = g_vault.carriedGold();
-    snap.vaultedGold    = g_vault.vaultedGold();
-    snap.activeBounty   = g_tavern.activeBountyIdx();
-    snap.bountyProgress = g_tavern.bountyProgress();
-    snap.forgeBonusDmg  = g_tavern.forgeBonusDmg();
-    snap.shame          = g_shame.state();
+    std::snprintf(snap->classId, sizeof(snap->classId), "%s", (cls != nullptr) ? cls->id : "keg_knight");
+    snap->floorNum       = g_floorNum;
+    snap->roomNum        = g_roomNum;
+    snap->torchFuel      = g_torchFuel;
+    snap->heroHp         = (g_room.entityCount > 0U) ? g_room.entities[0].hp : maxHpForActiveClass();
+    snap->heroWakeHp     = g_heroWakeHp;
+    snap->carriedGold    = g_vault.carriedGold();
+    snap->vaultedGold    = g_vault.vaultedGold();
+    snap->activeBounty   = g_tavern.activeBountyIdx();
+    snap->bountyProgress = g_tavern.bountyProgress();
+    snap->forgeBonusDmg  = g_tavern.forgeBonusDmg();
+    snap->shame          = g_shame.state();
 
     for (uint8_t i = 0; i < sunkpint::kEquipSlotCount; ++i) {
         const sunkpint::GearItem* eq = g_vault.equippedAt(static_cast<sunkpint::EquipSlot>(i));
-        if (eq != nullptr) snap.equipped[i] = *eq;
+        if (eq != nullptr) snap->equipped[i] = *eq;
     }
-    snap.backpackCount = g_vault.backpackCount();
-    for (uint8_t i = 0; i < snap.backpackCount && i < sunkpint::kBackpackCapacity; ++i) {
+    snap->backpackCount = g_vault.backpackCount();
+    for (uint8_t i = 0; i < snap->backpackCount && i < sunkpint::kBackpackCapacity; ++i) {
         const sunkpint::GearItem* it = g_vault.backpackAt(i);
-        if (it != nullptr) snap.backpack[i] = *it;
+        if (it != nullptr) snap->backpack[i] = *it;
     }
-    snap.footlockerCount = g_vault.footlockerCount();
-    for (uint8_t i = 0; i < snap.footlockerCount && i < sunkpint::kFootlockerCap; ++i) {
+    snap->footlockerCount = g_vault.footlockerCount();
+    for (uint8_t i = 0; i < snap->footlockerCount && i < sunkpint::kFootlockerCap; ++i) {
         const sunkpint::GearItem* it = g_vault.footlockerAt(i);
-        if (it != nullptr) snap.footlocker[i] = *it;
+        if (it != nullptr) snap->footlocker[i] = *it;
     }
 
-    return sunkpint::SaveManager::save(g_storage, snap);
+    const bool ok = sunkpint::SaveManager::save(g_storage, *snap);
+    std::free(snap);
+    return ok;
 }
 
 void serviceDeferredConfigSave(uint32_t now) {
@@ -522,26 +539,34 @@ void syncActiveClassToUi() {
 
 bool restoreHeroFromSave() {
     if (!g_fsMounted) return false;
-    sunkpint::HeroSaveSnapshot snap{};
-    if (!sunkpint::SaveManager::load(g_storage, snap)) return false;
+    sunkpint::HeroSaveSnapshot* snap = allocSaveSnapshot();
+    if (snap == nullptr) return false;
 
-    restoreClassFromId(snap.classId);
-    g_vault.restoreState(snap.carriedGold, snap.vaultedGold,
-                         snap.equipped, snap.backpack, snap.backpackCount,
-                         snap.footlocker, snap.footlockerCount);
-    g_shame.restoreState(snap.shame);
+    const bool loaded = sunkpint::SaveManager::load(g_storage, *snap);
+    if (!loaded) {
+        std::free(snap);
+        return false;
+    }
+
+    restoreClassFromId(snap->classId);
+    g_vault.restoreState(snap->carriedGold, snap->vaultedGold,
+                         snap->equipped, snap->backpack, snap->backpackCount,
+                         snap->footlocker, snap->footlockerCount);
+    g_shame.restoreState(snap->shame);
     g_tavern.reset();
-    g_tavern.restoreState(snap.activeBounty, snap.bountyProgress, snap.forgeBonusDmg);
+    g_tavern.restoreState(snap->activeBounty, snap->bountyProgress, snap->forgeBonusDmg);
     g_tavern.addGossip("Restored saved hero (F%u-R%u).",
-                       static_cast<unsigned>(snap.floorNum), static_cast<unsigned>(snap.roomNum));
+                       static_cast<unsigned>(snap->floorNum), static_cast<unsigned>(snap->roomNum));
 
-    g_floorNum   = (snap.floorNum >= 1U) ? snap.floorNum : 1U;
-    g_roomNum    = (snap.roomNum >= 1U && snap.roomNum <= 4U) ? snap.roomNum : 1U;
-    g_torchFuel  = (snap.torchFuel >= 1U) ? snap.torchFuel : 6U;
-    g_heroWakeHp = snap.heroWakeHp;
-    g_currentAp  = maxApForActiveClass();
+    g_floorNum   = (snap->floorNum >= 1U) ? snap->floorNum : 1U;
+    g_roomNum    = (snap->roomNum >= 1U && snap->roomNum <= 4U) ? snap->roomNum : 1U;
+    g_torchFuel  = (snap->torchFuel >= 1U) ? snap->torchFuel : 6U;
+    g_heroWakeHp = snap->heroWakeHp;
+    const uint16_t savedHp = snap->heroHp;
+    std::free(snap);
 
-    buildProceduralRoom(false, snap.heroHp);
+    g_currentAp = maxApForActiveClass();
+    buildProceduralRoom(false, savedHp);
     rebuildDungeonHand();
 
     if (g_displayReady) {

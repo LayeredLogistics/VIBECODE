@@ -166,7 +166,8 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
         return false;
     }
 
-    outSnap = HeroSaveSnapshot{};
+    // Zero in-place in PSRAM (never construct a ~7.5 KB HeroSaveSnapshot temporary on the stack)
+    std::memset(&outSnap, 0, sizeof(HeroSaveSnapshot));
     outSnap.version        = ver;
     std::snprintf(outSnap.classId, sizeof(outSnap.classId), "%s", doc["cls"] | "keg_knight");
     outSnap.floorNum       = doc["flr"] | 1;
