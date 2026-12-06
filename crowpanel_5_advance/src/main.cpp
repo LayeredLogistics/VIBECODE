@@ -27,6 +27,7 @@ uint32_t g_tapCount            = 0;
 uint32_t g_lastHeartbeatMs     = 0;
 uint32_t g_lastClockMs         = 0;
 uint8_t  g_activeClassIdx      = 0;
+uint8_t  g_currentAp           = 6;
 bool     g_configSavePending   = false;
 uint32_t g_configSaveRequestMs = 0;
 
@@ -37,6 +38,10 @@ sunkpint::AudioEngine    g_audio;
 sunkpint::GameData       g_gameData;
 sunkpint::UiShell        g_ui;
 sunkpint::DiagTelemetry  g_diag{};
+
+const sunkpint::CardDef* g_activeHand[sunkpint::kStarterDeckSize] = {
+    nullptr, nullptr, nullptr, nullptr
+};
 
 bool g_displayReady = false;
 bool g_fsMounted    = false;
@@ -55,6 +60,11 @@ uint32_t readEfuseNodeId() {
            (static_cast<uint32_t>(mac[3]) << 16) |
            (static_cast<uint32_t>(mac[4]) << 8)  |
            static_cast<uint32_t>(mac[5]);
+}
+
+uint8_t maxApForActiveClass() {
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    return (cls != nullptr) ? cls->baseAp : 6U;
 }
 
 void applyConfigBrightness() {
@@ -108,10 +118,7 @@ void scheduleClassSave() {
 }
 
 void serviceDeferredConfigSave(uint32_t now) {
-    if (!g_configSavePending) {
-        return;
-    }
-    if (now - g_configSaveRequestMs < kConfigSaveDebounceMs) {
+    if (!g_configSavePending || (now - g_configSaveRequestMs < kConfigSaveDebounceMs)) {
         return;
     }
     if (g_audioReady && g_audio.isPlaying()) {
@@ -142,7 +149,7 @@ void refreshTopBar() {
         std::snprintf(bar.heroName, sizeof(bar.heroName), "%s", cls->name);
         bar.hp    = cls->baseHp;
         bar.maxHp = cls->baseHp;
-        bar.ap    = cls->baseAp;
+        bar.ap    = g_currentAp;
         bar.maxAp = cls->baseAp;
         bar.gold  = cls->startGold;
     } else {
@@ -150,12 +157,21 @@ void refreshTopBar() {
                       cfg.deviceName[0] ? cfg.deviceName : "Keg-Knight");
         bar.hp    = 24;
         bar.maxHp = 24;
-        bar.ap    = 6;
+        bar.ap    = g_currentAp;
         bar.maxAp = 6;
         bar.gold  = 50;
     }
     bar.muted = g_audioReady ? g_audio.isMuted() : cfg.muted;
     g_ui.updateTopBar(bar);
+}
+
+void setDungeonAp(uint8_t newAp) {
+    const uint8_t cap = maxApForActiveClass();
+    g_currentAp = (newAp > cap) ? cap : newAp;
+    if (g_displayReady) {
+        g_ui.setAvailableAp(g_currentAp);
+        refreshTopBar();
+    }
 }
 
 void syncActiveClassToUi() {
@@ -165,12 +181,12 @@ void syncActiveClassToUi() {
     }
 
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    const sunkpint::CardDef* hand[sunkpint::kStarterDeckSize] = {nullptr, nullptr, nullptr, nullptr};
-    g_gameData.getStarterDeck(g_activeClassIdx, hand);
+    g_gameData.getStarterDeck(g_activeClassIdx, g_activeHand);
+    g_currentAp = maxApForActiveClass();
 
     if (g_displayReady) {
         g_ui.setActiveClass(cls, g_activeClassIdx, total);
-        g_ui.setDungeonHand(hand);
+        g_ui.setDungeonHand(g_activeHand, g_currentAp);
         refreshTopBar();
     }
 }
@@ -245,17 +261,19 @@ void logActiveDeck() {
         Serial.println("[DATA] No active class loaded.");
         return;
     }
-    Serial.printf("[DECK] %s (%s) — HP %u | AP %u | %uG | d20 %+d\n",
+    Serial.printf("[DECK] %s (%s) — HP %u | AP %u/%u | %uG | d20 %+d\n",
                   cls->name, cls->title,
                   static_cast<unsigned>(cls->baseHp),
+                  static_cast<unsigned>(g_currentAp),
                   static_cast<unsigned>(cls->baseAp),
                   static_cast<unsigned>(cls->startGold),
                   static_cast<int>(cls->d20Bonus));
 
-    const sunkpint::CardDef* hand[sunkpint::kStarterDeckSize] = {nullptr, nullptr, nullptr, nullptr};
-    const uint8_t count = g_gameData.getStarterDeck(g_activeClassIdx, hand);
-    for (uint8_t i = 0; i < count; ++i) {
-        const sunkpint::CardDef* c = hand[i];
+    for (uint8_t i = 0; i < sunkpint::kStarterDeckSize; ++i) {
+        const sunkpint::CardDef* c = g_activeHand[i];
+        if (c == nullptr) {
+            continue;
+        }
         Serial.printf("  [%u] %s (%u AP | Pow %u | Rng %u): %s\n",
                       static_cast<unsigned>(i + 1U), c->name,
                       static_cast<unsigned>(c->apCost),
@@ -267,11 +285,14 @@ void logActiveDeck() {
 
 void onShellModeChanged(sunkpint::ShellMode newMode) {
     ++g_tapCount;
+    setDungeonAp(maxApForActiveClass());
     if (g_audioReady) {
         g_audio.playTone(newMode == sunkpint::ShellMode::kDungeon ? 440 : 587, 55);
     }
-    Serial.printf("[UI] Mode switched to %s\n",
-                  newMode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN");
+    Serial.printf("[UI] Mode switched to %s (AP %u/%u)\n",
+                  newMode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN",
+                  static_cast<unsigned>(g_currentAp),
+                  static_cast<unsigned>(maxApForActiveClass()));
     refreshDiagnosticsPanel();
 }
 
@@ -300,6 +321,62 @@ void onShellDockTapped(sunkpint::ShellMode mode, uint8_t slotIdx) {
                   mode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN",
                   static_cast<unsigned>(slotIdx + 1U),
                   static_cast<unsigned long>(g_tapCount));
+    refreshDiagnosticsPanel();
+}
+
+void onShellCardPlayed(uint8_t slotIdx) {
+    ++g_tapCount;
+    if (slotIdx >= sunkpint::kStarterDeckSize) {
+        return;
+    }
+    const sunkpint::CardDef* card = g_activeHand[slotIdx];
+    if (card == nullptr || card->kind == sunkpint::CardKind::kCurse || g_currentAp < card->apCost) {
+        return;
+    }
+
+    setDungeonAp(static_cast<uint8_t>(g_currentAp - card->apCost));
+    g_ui.animateCardPlay(slotIdx, true);
+
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "Played %s (-%u AP).\nRemaining AP: %u/%u.\n%s",
+                  card->name,
+                  static_cast<unsigned>(card->apCost),
+                  static_cast<unsigned>(g_currentAp),
+                  static_cast<unsigned>(maxApForActiveClass()),
+                  (g_currentAp == 0U) ? "Out of AP! Return to Tavern or run AP CLI." : card->shortEffect);
+    g_ui.setInspectorText("CARD CAST", msg);
+
+    if (g_audioReady) {
+        g_audio.playTone(760, 65);
+    }
+    Serial.printf("[CARD] PLAY slot %u: %s (-%u AP -> %u/%u)\n",
+                  static_cast<unsigned>(slotIdx + 1U), card->name,
+                  static_cast<unsigned>(card->apCost),
+                  static_cast<unsigned>(g_currentAp),
+                  static_cast<unsigned>(maxApForActiveClass()));
+    refreshDiagnosticsPanel();
+}
+
+void onShellCardDiscarded(uint8_t slotIdx) {
+    ++g_tapCount;
+    if (slotIdx >= sunkpint::kStarterDeckSize) {
+        return;
+    }
+    const sunkpint::CardDef* card = g_activeHand[slotIdx];
+    g_ui.animateCardDiscard(slotIdx, true);
+
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "Discarded %s.\nRedrawing slot %u...",
+                  (card != nullptr) ? card->name : "card",
+                  static_cast<unsigned>(slotIdx + 1U));
+    g_ui.setInspectorText("DISCARDED", msg);
+
+    if (g_audioReady) {
+        g_audio.playTone(300, 60);
+    }
+    Serial.printf("[CARD] DISCARD slot %u: %s\n",
+                  static_cast<unsigned>(slotIdx + 1U),
+                  (card != nullptr) ? card->name : "<empty>");
     refreshDiagnosticsPanel();
 }
 
@@ -426,6 +503,27 @@ void handleSerialCommand(char* line) {
         return;
     }
 
+    if (startsWithIgnoreCase(line, "AP") && (line[2] == '\0' || std::isspace(static_cast<unsigned char>(line[2])))) {
+        const char* arg = skipSpaces(line + 2);
+        const uint8_t cap = maxApForActiveClass();
+        if (*arg == '\0') {
+            setDungeonAp(cap);
+            Serial.printf("[CARD] AP refilled to %u/%u\n",
+                          static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cap));
+        } else {
+            char* endPtr = nullptr;
+            const unsigned long val = std::strtoul(arg, &endPtr, 10);
+            if (endPtr != arg && *endPtr == '\0' && val <= cap) {
+                setDungeonAp(static_cast<uint8_t>(val));
+                Serial.printf("[CARD] AP set to %u/%u\n",
+                              static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cap));
+            } else {
+                Serial.printf("[CARD] Usage: AP [0-%u]\n", static_cast<unsigned>(cap));
+            }
+        }
+        return;
+    }
+
     if (startsWithIgnoreCase(line, "CLASS") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
         const char* arg = skipSpaces(line + 5);
         const uint8_t total = g_gameData.classCount();
@@ -457,9 +555,11 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "MODE") && std::isspace(static_cast<unsigned char>(line[4]))) {
         const char* arg = skipSpaces(line + 4);
         if (startsWithIgnoreCase(arg, "dungeon") && arg[7] == '\0') {
+            setDungeonAp(maxApForActiveClass());
             g_ui.setMode(sunkpint::ShellMode::kDungeon);
             Serial.println("[UI] Mode set to DUNGEON.");
         } else if (startsWithIgnoreCase(arg, "tavern") && arg[6] == '\0') {
+            setDungeonAp(maxApForActiveClass());
             g_ui.setMode(sunkpint::ShellMode::kTavern);
             Serial.println("[UI] Mode set to TAVERN.");
         } else {
@@ -559,7 +659,7 @@ void handleSerialCommand(char* line) {
         return;
     }
 
-    Serial.println("[CLI] Commands: CLASS [1-8] | DECK | RESEED | MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
+    Serial.println("[CLI] Commands: CLASS [1-8] | DECK | AP [0-6] | RESEED | MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
 }
 
 void pollSerialCli() {
@@ -607,6 +707,8 @@ void setup() {
         sunkpint::ShellCallbacks cb{};
         cb.onModeChanged    = onShellModeChanged;
         cb.onDockSlotTapped = onShellDockTapped;
+        cb.onCardPlayed     = onShellCardPlayed;
+        cb.onCardDiscarded  = onShellCardDiscarded;
         cb.onCycleClass     = onShellCycleClass;
         cb.onMuteToggled    = onShellMuteToggled;
         cb.onTestAudio      = onShellTestAudio;

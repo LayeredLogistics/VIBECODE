@@ -1,6 +1,5 @@
 #include "UiShell.h"
 
-#include "GameData.h"
 #include "UiTheme.h"
 
 #include <cstdio>
@@ -11,23 +10,29 @@ static_assert(kDockSlotCount == kStarterDeckSize, "Dock slots must match starter
 
 namespace {
 
-struct DockSlotPreset {
+struct TavernSlotPreset {
     const char* title;
     const char* subtitle;
+    const char* tag;
     const char* badge;
     const char* inspectDesc;
     RarityTier  rarity;
+    uint32_t    accentHex;
 };
 
-constexpr DockSlotPreset kTavernSlots[kDockSlotCount] = {
-    {"BOUNTY BOARD", "Floor 1 Contracts", "HUB",
-     "Pick tonight's delve contract, boss modifier, and tavern wager.", RarityTier::kLegendary},
-    {"FORGE & BREW", "Gear & Tonics", "SHOP",
-     "Upgrade battered iron, bank unspent gold, or buy questionable stew.", RarityTier::kUncommon},
-    {"TAVERN GOSSIP", "Rumors & Recaps", "LOG",
-     "Catch up on local rumors, party deaths, and Gemini bartender banter.", RarityTier::kRare},
-    {"WALK OF SHAME", "Strikes: 0", "CLEAN",
-     "No active Hangover, Dunce Cap, or Soul-Debt penalties. Drink responsibly.", RarityTier::kCommon}
+constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
+    {"BOUNTY BOARD", "Floor 1 Contracts", "QUEST", "HUB",
+     "Pick tonight's delve contract, boss modifier, and tavern wager.",
+     RarityTier::kLegendary, UiColors::kGold},
+    {"FORGE & BREW", "Gear & Tonics", "SHOP", "GOLD",
+     "Upgrade battered iron, bank unspent gold, or buy questionable stew.",
+     RarityTier::kUncommon, UiColors::kEmerald},
+    {"TAVERN GOSSIP", "Rumors & Recaps", "LORE", "LOG",
+     "Catch up on local rumors, party deaths, and Gemini bartender banter.",
+     RarityTier::kRare, UiColors::kArcane},
+    {"WALK OF SHAME", "Strikes: 0", "CURSE", "CLEAN",
+     "No active Hangover, Dunce Cap, or Soul-Debt penalties. Drink responsibly.",
+     RarityTier::kCommon, UiColors::kBorderIron}
 };
 
 lv_obj_t* makeStaticBox(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
@@ -86,6 +91,7 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
     buildRightPanel(scr);
     buildBottomDock(scr);
     buildDiagnosticsModal(scr);
+    buildCardModal(scr);
 
     initialized_ = true;
     applyModeVisuals();
@@ -96,6 +102,7 @@ void UiShell::setMode(ShellMode mode) {
     if (!initialized_) {
         return;
     }
+    closeCardModal();
     mode_         = mode;
     selectedSlot_ = -1;
     applyModeVisuals();
@@ -114,14 +121,48 @@ void UiShell::setActiveClass(const ClassDef* cls, uint8_t classIdx, uint8_t tota
     }
 }
 
-void UiShell::setDungeonHand(const CardDef* const cards[kDockSlotCount]) {
+void UiShell::setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp) {
+    availableAp_ = availableAp;
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
         dungeonHand_[i] = (cards != nullptr) ? cards[i] : nullptr;
     }
     if (initialized_ && mode_ == ShellMode::kDungeon) {
+        closeCardModal();
         selectedSlot_ = -1;
         refreshDockCards();
     }
+}
+
+void UiShell::setAvailableAp(uint8_t availableAp) {
+    availableAp_ = availableAp;
+    if (!initialized_ || mode_ != ShellMode::kDungeon) {
+        return;
+    }
+    for (uint8_t i = 0; i < kDockSlotCount; ++i) {
+        const CardDef* c = dungeonHand_[i];
+        const bool ok = (c != nullptr) && (c->kind != CardKind::kCurse) && (availableAp_ >= c->apCost);
+        dockCards_[i].setAffordable(ok);
+    }
+}
+
+void UiShell::animateCardPlay(uint8_t slotIdx, bool autoRedraw) {
+    if (!initialized_ || slotIdx >= kDockSlotCount) {
+        return;
+    }
+    if (selectedSlot_ == static_cast<int8_t>(slotIdx)) {
+        selectedSlot_ = -1;
+    }
+    dockCards_[slotIdx].playCastAnimation(autoRedraw);
+}
+
+void UiShell::animateCardDiscard(uint8_t slotIdx, bool autoRedraw) {
+    if (!initialized_ || slotIdx >= kDockSlotCount) {
+        return;
+    }
+    if (selectedSlot_ == static_cast<int8_t>(slotIdx)) {
+        selectedSlot_ = -1;
+    }
+    dockCards_[slotIdx].playDiscardAnimation(autoRedraw);
 }
 
 void UiShell::updateTopBar(const TopBarState& state) {
@@ -170,12 +211,10 @@ void UiShell::updateDiagnostics(const DiagTelemetry& diag) {
         "GAMEDATA: %u cls / %u cards / %u mobs / %u curses\n"
         "MEM: SRAM %u KB  |  PSRAM %u KB  |  TAPS: %lu\n"
         "RTC (0x51): %s%s  |  I2S: %s (VOL %u%% %s)",
-        static_cast<unsigned long>(diag.nodeId),
-        static_cast<unsigned long>(diag.uptimeSec),
+        static_cast<unsigned long>(diag.nodeId), static_cast<unsigned long>(diag.uptimeSec),
         static_cast<unsigned>(diag.seqNum), diag.crcOk ? "OK" : "ERR",
         diag.fsMounted ? "OK" : "FAIL",
-        static_cast<unsigned long>(diag.fsUsedKb),
-        static_cast<unsigned long>(diag.fsTotalKb),
+        static_cast<unsigned long>(diag.fsUsedKb), static_cast<unsigned long>(diag.fsTotalKb),
         diag.cfgLoaded ? "/config.ini" : "DEFAULTS",
         static_cast<unsigned>(diag.classCount), static_cast<unsigned>(diag.cardCount),
         static_cast<unsigned>(diag.monsterCount), static_cast<unsigned>(diag.curseCount),
@@ -204,6 +243,7 @@ void UiShell::openDiagnostics(bool open) {
         return;
     }
     if (open) {
+        closeCardModal();
         lv_obj_clear_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(diagBackdrop_);
     } else {
@@ -214,6 +254,64 @@ void UiShell::openDiagnostics(bool open) {
 bool UiShell::isDiagnosticsOpen() const {
     return initialized_ && diagBackdrop_ != nullptr &&
            !lv_obj_has_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UiShell::openCardModal(uint8_t slotIdx) {
+    if (!initialized_ || mode_ != ShellMode::kDungeon || slotIdx >= kDockSlotCount) {
+        return;
+    }
+    const CardDef* card = dungeonHand_[slotIdx];
+    if (card == nullptr) {
+        return;
+    }
+
+    modalSlot_     = static_cast<int8_t>(slotIdx);
+    modalPlayable_ = (card->kind != CardKind::kCurse) && (availableAp_ >= card->apCost);
+
+    lv_obj_set_style_border_color(cardModalBox_, UiTheme::rarityColor(card->rarity), LV_PART_MAIN);
+    lv_label_set_text(lblCardTitle_, card->name);
+    lv_obj_set_style_text_color(
+        lblCardMeta_, lv_color_hex(CardWidget::kindAccentHex(card->kind)), LV_PART_MAIN
+    );
+    lv_label_set_text_fmt(lblCardMeta_, "%s  |  %s",
+                          CardWidget::rarityName(card->rarity), CardWidget::kindName(card->kind));
+    lv_label_set_text_fmt(lblCardStats_, "COST: %u AP   |   POW: %u   |   RNG: %u%s%s",
+                          static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
+                          static_cast<unsigned>(card->range),
+                          card->knockback ? "   |   PUSH" : "",
+                          card->aoe ? "   |   AOE" : "");
+    lv_label_set_text(lblCardDesc_, card->description);
+
+    if (card->kind == CardKind::kCurse) {
+        lv_label_set_text(lblCardPlay_, "CURSED");
+    } else if (modalPlayable_) {
+        lv_label_set_text_fmt(lblCardPlay_, "PLAY (%u AP)", static_cast<unsigned>(card->apCost));
+    } else {
+        lv_label_set_text_fmt(lblCardPlay_, "NEED %u AP", static_cast<unsigned>(card->apCost));
+    }
+
+    lv_obj_set_style_opa(btnCardPlay_, modalPlayable_ ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
+    if (modalPlayable_) {
+        lv_obj_add_flag(btnCardPlay_, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_clear_flag(btnCardPlay_, LV_OBJ_FLAG_CLICKABLE);
+    }
+
+    lv_obj_clear_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(cardBackdrop_);
+}
+
+void UiShell::closeCardModal() {
+    modalSlot_     = -1;
+    modalPlayable_ = false;
+    if (initialized_ && cardBackdrop_ != nullptr) {
+        lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+bool UiShell::isCardModalOpen() const {
+    return initialized_ && cardBackdrop_ != nullptr &&
+           !lv_obj_has_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 lv_obj_t* UiShell::stageContainer() const {
@@ -301,38 +399,12 @@ void UiShell::buildBottomDock(lv_obj_t* scr) {
         scr, 0, UiLayout::kTopBarH + UiLayout::kStageH,
         UiLayout::kScreenW, UiLayout::kBottomDockH, UiTheme::bottomDockStyle()
     );
+    lv_obj_add_flag(bottomDock_, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
 
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
         const lv_coord_t x = UiLayout::kCardGap +
                              static_cast<lv_coord_t>(i) * (UiLayout::kCardW + UiLayout::kCardGap);
-
-        lv_obj_t* card = lv_btn_create(bottomDock_);
-        lv_obj_remove_style_all(card);
-        lv_obj_add_style(card, UiTheme::cardStyle(), LV_PART_MAIN);
-        lv_obj_add_style(card, UiTheme::cardSelectedStyle(), LV_STATE_CHECKED);
-        lv_obj_add_style(card, UiTheme::btnPressedStyle(), LV_STATE_PRESSED);
-        lv_obj_set_pos(card, x, 8);
-        lv_obj_set_size(card, UiLayout::kCardW, UiLayout::kCardH);
-        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(card, onDockCardEvent, LV_EVENT_CLICKED, this);
-
-        lv_obj_t* lblTitle = makeLabel(card, UiTheme::fontSmall(), UiColors::kTextParchment, "");
-        lv_obj_set_pos(lblTitle, 0, 2);
-        lv_obj_set_width(lblTitle, UiLayout::kCardW - 18);
-        lv_label_set_long_mode(lblTitle, LV_LABEL_LONG_DOT);
-
-        lv_obj_t* lblSub = makeLabel(card, UiTheme::fontSmall(), UiColors::kTextMuted, "");
-        lv_obj_set_pos(lblSub, 0, 28);
-        lv_obj_set_width(lblSub, UiLayout::kCardW - 18);
-        lv_label_set_long_mode(lblSub, LV_LABEL_LONG_DOT);
-
-        lv_obj_t* lblCost = makeLabel(card, UiTheme::fontSmall(), UiColors::kGold, "");
-        lv_obj_align(lblCost, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
-
-        dockBtns_[i]   = card;
-        dockTitles_[i] = lblTitle;
-        dockSubs_[i]   = lblSub;
-        dockCosts_[i]  = lblCost;
+        dockCards_[i].create(bottomDock_, i, x, 8, onDockCardTapped, this);
     }
 }
 
@@ -367,20 +439,58 @@ void UiShell::buildDiagnosticsModal(lv_obj_t* scr) {
     lv_obj_add_event_cb(btnClose, onDiagCloseEvent, LV_EVENT_CLICKED, this);
 }
 
+void UiShell::buildCardModal(lv_obj_t* scr) {
+    cardBackdrop_ = makeStaticBox(
+        scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()
+    );
+    lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
+
+    cardModalBox_ = lv_obj_create(cardBackdrop_);
+    lv_obj_remove_style_all(cardModalBox_);
+    lv_obj_add_style(cardModalBox_, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(cardModalBox_, 620, 300);
+    lv_obj_center(cardModalBox_);
+    lv_obj_clear_flag(cardModalBox_, LV_OBJ_FLAG_SCROLLABLE);
+
+    lblCardTitle_ = makeLabel(cardModalBox_, UiTheme::fontLarge(), UiColors::kTextParchment, "");
+    lv_obj_set_pos(lblCardTitle_, 0, 0);
+
+    lblCardMeta_ = makeLabel(cardModalBox_, UiTheme::fontSmall(), UiColors::kGold, "");
+    lv_obj_align(lblCardMeta_, LV_ALIGN_TOP_RIGHT, 0, 6);
+
+    lblCardStats_ = makeLabel(cardModalBox_, UiTheme::fontSmall(), UiColors::kArcane, "");
+    lv_obj_set_pos(lblCardStats_, 0, 42);
+    lv_obj_set_width(lblCardStats_, 584);
+
+    lblCardDesc_ = makeLabel(cardModalBox_, UiTheme::fontMedium(), UiColors::kTextParchment, "");
+    lv_obj_set_pos(lblCardDesc_, 0, 76);
+    lv_obj_set_size(lblCardDesc_, 584, 112);
+    lv_label_set_long_mode(lblCardDesc_, LV_LABEL_LONG_WRAP);
+
+    btnCardPlay_ = makeActionBtn(cardModalBox_, 0, 202, 184, 60, UiTheme::btnBrassStyle(), "PLAY", &lblCardPlay_);
+    lv_obj_add_event_cb(btnCardPlay_, onCardPlayEvent, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* btnDiscard = makeActionBtn(cardModalBox_, 200, 202, 184, 60, UiTheme::btnCrimsonStyle(), "DISCARD", nullptr);
+    lv_obj_add_event_cb(btnDiscard, onCardDiscardEvent, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* btnClose = makeActionBtn(cardModalBox_, 400, 202, 184, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr);
+    lv_obj_add_event_cb(btnClose, onCardCloseEvent, LV_EVENT_CLICKED, this);
+}
+
 void UiShell::applyModeVisuals() {
     const bool inDungeon = (mode_ == ShellMode::kDungeon);
     lv_label_set_text(lblStageBanner_, inDungeon ? "CELLAR DEPTH 1  |  ROOM 1" : "THE RUSTY TANKARD");
     lv_label_set_text(
         lblStageSub_,
-        inDungeon ? "2.5D Isometric Stage (5x4 Tactical Grid Ready)"
+        inDungeon ? "Tap card to arm; tap armed card again to Inspect / Play"
                   : "Tavern Hub  |  Choose Class, Bank Gold & Take Bounties"
     );
     lv_label_set_text(lblModeToggle_, inDungeon ? "RETURN TAVERN" : "DELVE FLOOR 1");
 
     setInspectorText(
-        inDungeon ? "STARTER HAND" : "TAVERN HUB",
-        inDungeon ? "Tap a class card below to inspect AP cost, power, range, and tags."
-                  : "Cycle starter classes in the Tavern or tap DELVE FLOOR 1 to inspect your hand."
+        inDungeon ? "TACTICAL HAND" : "TAVERN HUB",
+        inDungeon ? "Tap any card below to arm it. Tap again for Play / Discard."
+                  : "Cycle starter classes in the Tavern or tap DELVE FLOOR 1."
     );
     refreshStageViewport();
     refreshDockCards();
@@ -393,7 +503,7 @@ void UiShell::refreshStageViewport() {
         lv_obj_align(lblStageInfo_, LV_ALIGN_CENTER, 0, 0);
         lv_label_set_text_fmt(
             lblStageInfo_,
-            "ISOMETRIC VIEWPORT (536x236)\nActive Hero: %s (%s)\nGoal 3.1 IsoRenderer mounts here.",
+            "ISOMETRIC VIEWPORT (536x236)\nActive Hero: %s (%s)\nTap a card to arm, tap again to cast or discard.",
             (activeClass_ != nullptr) ? activeClass_->name : "Keg-Knight",
             (activeClass_ != nullptr) ? activeClass_->title : "Default"
         );
@@ -406,14 +516,10 @@ void UiShell::refreshStageViewport() {
         lv_label_set_text_fmt(
             lblStageInfo_,
             "CLASS %u/%u: %s\n%s\nHP %u  |  AP %u  |  %uG  |  d20 %+d\nPerk: %s",
-            static_cast<unsigned>(activeClassIdx_ + 1U),
-            static_cast<unsigned>(totalClasses_),
-            activeClass_->name,
-            activeClass_->title,
-            static_cast<unsigned>(activeClass_->baseHp),
-            static_cast<unsigned>(activeClass_->baseAp),
-            static_cast<unsigned>(activeClass_->startGold),
-            static_cast<int>(activeClass_->d20Bonus),
+            static_cast<unsigned>(activeClassIdx_ + 1U), static_cast<unsigned>(totalClasses_),
+            activeClass_->name, activeClass_->title,
+            static_cast<unsigned>(activeClass_->baseHp), static_cast<unsigned>(activeClass_->baseAp),
+            static_cast<unsigned>(activeClass_->startGold), static_cast<int>(activeClass_->d20Bonus),
             activeClass_->perk
         );
     } else {
@@ -423,28 +529,21 @@ void UiShell::refreshStageViewport() {
 
 void UiShell::refreshDockCards() {
     const bool inDungeon = (mode_ == ShellMode::kDungeon);
-    char badgeBuf[16];
-
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
-        lv_obj_clear_state(dockBtns_[i], LV_STATE_CHECKED);
         if (!inDungeon) {
-            const DockSlotPreset& p = kTavernSlots[i];
-            lv_obj_set_style_border_color(dockBtns_[i], UiTheme::rarityColor(p.rarity), LV_PART_MAIN);
-            lv_label_set_text(dockTitles_[i], p.title);
-            lv_label_set_text(dockSubs_[i], p.subtitle);
-            lv_label_set_text(dockCosts_[i], p.badge);
-        } else if (dungeonHand_[i] != nullptr) {
-            const CardDef& c = *dungeonHand_[i];
-            std::snprintf(badgeBuf, sizeof(badgeBuf), "%u AP", static_cast<unsigned>(c.apCost));
-            lv_obj_set_style_border_color(dockBtns_[i], UiTheme::rarityColor(c.rarity), LV_PART_MAIN);
-            lv_label_set_text(dockTitles_[i], c.name);
-            lv_label_set_text(dockSubs_[i], c.shortEffect);
-            lv_label_set_text(dockCosts_[i], badgeBuf);
+            const TavernSlotPreset& p = kTavernSlots[i];
+            CardVisualSpec spec{};
+            spec.title      = p.title;
+            spec.subtitle   = p.subtitle;
+            spec.tagText    = p.tag;
+            spec.badgeText  = p.badge;
+            spec.rarity     = p.rarity;
+            spec.accentHex  = p.accentHex;
+            spec.affordable = true;
+            dockCards_[i].bindCustom(spec);
         } else {
-            lv_obj_set_style_border_color(dockBtns_[i], UiTheme::rarityColor(RarityTier::kCommon), LV_PART_MAIN);
-            lv_label_set_text(dockTitles_[i], "EMPTY SLOT");
-            lv_label_set_text(dockSubs_[i], "No card bound");
-            lv_label_set_text(dockCosts_[i], "--");
+            dockCards_[i].bindCard(dungeonHand_[i], availableAp_);
+            dockCards_[i].playDrawAnimation();
         }
     }
 }
@@ -454,11 +553,7 @@ void UiShell::selectDockSlot(uint8_t idx) {
         return;
     }
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
-        if (i == idx) {
-            lv_obj_add_state(dockBtns_[i], LV_STATE_CHECKED);
-        } else {
-            lv_obj_clear_state(dockBtns_[i], LV_STATE_CHECKED);
-        }
+        dockCards_[i].setSelected(i == idx, true);
     }
     selectedSlot_ = static_cast<int8_t>(idx);
 
@@ -473,29 +568,36 @@ void UiShell::selectDockSlot(uint8_t idx) {
         return;
     }
 
-    char body[160];
+    char body[180];
     std::snprintf(
-        body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\n%s",
-        static_cast<unsigned>(card->apCost),
-        static_cast<unsigned>(card->power),
+        body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\n%s\n[Tap again: Play/Discard]",
+        static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
         static_cast<unsigned>(card->range),
-        card->knockback ? " | Push" : "",
-        card->aoe ? " | AoE" : "",
+        card->knockback ? " | Push" : "", card->aoe ? " | AoE" : "",
         card->description
     );
     setInspectorText(card->name, body);
 }
 
-void UiShell::handleDockClick(lv_obj_t* target) {
-    for (uint8_t i = 0; i < kDockSlotCount; ++i) {
-        if (dockBtns_[i] == target) {
-            selectDockSlot(i);
-            if (cb_.onDockSlotTapped != nullptr) {
-                cb_.onDockSlotTapped(mode_, i);
-            }
-            return;
-        }
+void UiShell::handleDockTap(uint8_t slotIdx) {
+    if (slotIdx >= kDockSlotCount) {
+        return;
     }
+    if (mode_ == ShellMode::kDungeon &&
+        selectedSlot_ == static_cast<int8_t>(slotIdx) &&
+        dungeonHand_[slotIdx] != nullptr) {
+        openCardModal(slotIdx);
+        return;
+    }
+    selectDockSlot(slotIdx);
+    if (cb_.onDockSlotTapped != nullptr) {
+        cb_.onDockSlotTapped(mode_, slotIdx);
+    }
+}
+
+void UiShell::onDockCardTapped(uint8_t slotIdx, void* userData) {
+    auto* self = static_cast<UiShell*>(userData);
+    if (self != nullptr) self->handleDockTap(slotIdx);
 }
 
 void UiShell::onModeBtnEvent(lv_event_t* e) {
@@ -536,9 +638,25 @@ void UiShell::onDiagReloadEvent(lv_event_t* e) {
     if (self != nullptr && self->cb_.onReloadFs != nullptr) self->cb_.onReloadFs();
 }
 
-void UiShell::onDockCardEvent(lv_event_t* e) {
+void UiShell::onCardPlayEvent(lv_event_t* e) {
     auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->handleDockClick(lv_event_get_target(e));
+    if (self == nullptr || !self->modalPlayable_ || self->modalSlot_ < 0) return;
+    const uint8_t slot = static_cast<uint8_t>(self->modalSlot_);
+    self->closeCardModal();
+    if (self->cb_.onCardPlayed != nullptr) self->cb_.onCardPlayed(slot);
+}
+
+void UiShell::onCardDiscardEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self == nullptr || self->modalSlot_ < 0) return;
+    const uint8_t slot = static_cast<uint8_t>(self->modalSlot_);
+    self->closeCardModal();
+    if (self->cb_.onCardDiscarded != nullptr) self->cb_.onCardDiscarded(slot);
+}
+
+void UiShell::onCardCloseEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self != nullptr) self->closeCardModal();
 }
 
 }  // namespace sunkpint

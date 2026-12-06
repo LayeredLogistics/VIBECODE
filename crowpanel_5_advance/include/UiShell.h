@@ -1,12 +1,11 @@
 #pragma once
 
+#include "CardWidget.h"
+
 #include <cstdint>
 #include <lvgl.h>
 
 namespace sunkpint {
-
-struct ClassDef;
-struct CardDef;
 
 constexpr uint8_t kDockSlotCount = 4;
 
@@ -18,6 +17,8 @@ enum class ShellMode : uint8_t {
 struct ShellCallbacks {
     void (*onModeChanged)(ShellMode newMode)                  = nullptr;
     void (*onDockSlotTapped)(ShellMode mode, uint8_t slotIdx) = nullptr;
+    void (*onCardPlayed)(uint8_t slotIdx)                     = nullptr;
+    void (*onCardDiscarded)(uint8_t slotIdx)                  = nullptr;
     void (*onCycleClass)()                                    = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
     void (*onTestAudio)()                                     = nullptr;
@@ -69,7 +70,11 @@ public:
     ShellMode mode() const;
 
     void setActiveClass(const ClassDef* cls, uint8_t classIdx, uint8_t totalClasses);
-    void setDungeonHand(const CardDef* const cards[kDockSlotCount]);
+    void setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp);
+    void setAvailableAp(uint8_t availableAp);
+
+    void animateCardPlay(uint8_t slotIdx, bool autoRedraw = true);
+    void animateCardDiscard(uint8_t slotIdx, bool autoRedraw = true);
 
     void updateTopBar(const TopBarState& state);
     void updateClockText(const char* clockText, bool warning);
@@ -79,6 +84,10 @@ public:
     void openDiagnostics(bool open);
     bool isDiagnosticsOpen() const;
 
+    void openCardModal(uint8_t slotIdx);
+    void closeCardModal();
+    bool isCardModalOpen() const;
+
     lv_obj_t* stageContainer() const;
 
 private:
@@ -87,13 +96,15 @@ private:
     void buildRightPanel(lv_obj_t* scr);
     void buildBottomDock(lv_obj_t* scr);
     void buildDiagnosticsModal(lv_obj_t* scr);
+    void buildCardModal(lv_obj_t* scr);
 
     void applyModeVisuals();
     void refreshStageViewport();
     void refreshDockCards();
     void selectDockSlot(uint8_t idx);
-    void handleDockClick(lv_obj_t* target);
+    void handleDockTap(uint8_t slotIdx);
 
+    static void onDockCardTapped(uint8_t slotIdx, void* userData);
     static void onModeBtnEvent(lv_event_t* e);
     static void onCycleClassEvent(lv_event_t* e);
     static void onMuteBtnEvent(lv_event_t* e);
@@ -101,47 +112,58 @@ private:
     static void onDiagCloseEvent(lv_event_t* e);
     static void onDiagAudioEvent(lv_event_t* e);
     static void onDiagReloadEvent(lv_event_t* e);
-    static void onDockCardEvent(lv_event_t* e);
+    static void onCardPlayEvent(lv_event_t* e);
+    static void onCardDiscardEvent(lv_event_t* e);
+    static void onCardCloseEvent(lv_event_t* e);
 
     ShellCallbacks cb_{};
     ShellMode      mode_           = ShellMode::kTavern;
     int8_t         selectedSlot_   = -1;
+    int8_t         modalSlot_      = -1;
+    bool           modalPlayable_  = false;
     bool           initialized_    = false;
 
     const ClassDef* activeClass_    = nullptr;
     uint8_t         activeClassIdx_ = 0;
     uint8_t         totalClasses_   = 0;
+    uint8_t         availableAp_    = 6;
     const CardDef*  dungeonHand_[kDockSlotCount] = {nullptr, nullptr, nullptr, nullptr};
 
-    lv_obj_t* topBar_              = nullptr;
-    lv_obj_t* lblRoleSeat_         = nullptr;
-    lv_obj_t* lblVitals_           = nullptr;
-    lv_obj_t* lblClock_            = nullptr;
+    lv_obj_t* topBar_            = nullptr;
+    lv_obj_t* lblRoleSeat_       = nullptr;
+    lv_obj_t* lblVitals_         = nullptr;
+    lv_obj_t* lblClock_          = nullptr;
 
-    lv_obj_t* stage_               = nullptr;
-    lv_obj_t* lblStageBanner_      = nullptr;
-    lv_obj_t* lblStageSub_         = nullptr;
-    lv_obj_t* stageViewport_       = nullptr;
-    lv_obj_t* lblStageInfo_        = nullptr;
-    lv_obj_t* btnNextClass_        = nullptr;
+    lv_obj_t* stage_             = nullptr;
+    lv_obj_t* lblStageBanner_    = nullptr;
+    lv_obj_t* lblStageSub_       = nullptr;
+    lv_obj_t* stageViewport_     = nullptr;
+    lv_obj_t* lblStageInfo_      = nullptr;
+    lv_obj_t* btnNextClass_      = nullptr;
 
-    lv_obj_t* rightPanel_          = nullptr;
-    lv_obj_t* lblInspectorTitle_   = nullptr;
-    lv_obj_t* lblInspectorBody_    = nullptr;
-    lv_obj_t* btnModeToggle_       = nullptr;
-    lv_obj_t* lblModeToggle_       = nullptr;
-    lv_obj_t* btnMute_             = nullptr;
-    lv_obj_t* lblMute_             = nullptr;
-    lv_obj_t* btnDiag_             = nullptr;
+    lv_obj_t* rightPanel_        = nullptr;
+    lv_obj_t* lblInspectorTitle_ = nullptr;
+    lv_obj_t* lblInspectorBody_  = nullptr;
+    lv_obj_t* btnModeToggle_     = nullptr;
+    lv_obj_t* lblModeToggle_     = nullptr;
+    lv_obj_t* btnMute_           = nullptr;
+    lv_obj_t* lblMute_           = nullptr;
+    lv_obj_t* btnDiag_           = nullptr;
 
-    lv_obj_t* bottomDock_          = nullptr;
-    lv_obj_t* dockBtns_[kDockSlotCount]   = {nullptr, nullptr, nullptr, nullptr};
-    lv_obj_t* dockTitles_[kDockSlotCount] = {nullptr, nullptr, nullptr, nullptr};
-    lv_obj_t* dockSubs_[kDockSlotCount]   = {nullptr, nullptr, nullptr, nullptr};
-    lv_obj_t* dockCosts_[kDockSlotCount]  = {nullptr, nullptr, nullptr, nullptr};
+    lv_obj_t*  bottomDock_       = nullptr;
+    CardWidget dockCards_[kDockSlotCount];
 
-    lv_obj_t* diagBackdrop_        = nullptr;
-    lv_obj_t* lblDiagBody_         = nullptr;
+    lv_obj_t* diagBackdrop_      = nullptr;
+    lv_obj_t* lblDiagBody_       = nullptr;
+
+    lv_obj_t* cardBackdrop_      = nullptr;
+    lv_obj_t* cardModalBox_      = nullptr;
+    lv_obj_t* lblCardTitle_      = nullptr;
+    lv_obj_t* lblCardMeta_       = nullptr;
+    lv_obj_t* lblCardStats_      = nullptr;
+    lv_obj_t* lblCardDesc_       = nullptr;
+    lv_obj_t* btnCardPlay_       = nullptr;
+    lv_obj_t* lblCardPlay_       = nullptr;
 };
 
 }  // namespace sunkpint

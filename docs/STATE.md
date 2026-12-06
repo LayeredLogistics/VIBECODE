@@ -2,12 +2,12 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phase 1 Complete & Goals 2.1–2.2 Hardware-Verified.** CrowPanel Advance 5.0 is running the dark-fantasy Tavern (*The Rusty Tankard*) and Dungeon LVGL v8.4 shell (`UiTheme` + `UiShell`) backed by `GameData` (PSRAM-allocated database auto-seeding and loading 8 starter classes, 39 cards, 8 monsters, and 4 Walk-of-Shame curses from `littlefs:/game_data/*.json`), reboot-persistent `starter_class` in `/config.ini` via 2.5 s debounced saves, live `HH:MM:SS` PCF8563 RTC clock, tactile Core 0 I2S audio, **SYS** Hardware Diagnostics modal, and Serial CLI.
+**Status:** **Phase 1 & Phase 2 Complete and Hardware-Verified.** CrowPanel Advance 5.0 runs the dark-fantasy Tavern (*The Rusty Tankard*) and Dungeon LVGL v8.4 shell (`UiTheme` + `UiShell`) with animated tactile `CardWidget` hand cards (rarity glow, kind accents, AP affordability dimming, lift/cast/discard/draw animations, and tap-to-inspect Play/Discard modal), backed by `GameData` (PSRAM-allocated database auto-seeding 8 classes, 39 cards, 8 monsters, and 4 Walk-of-Shame curses on `littlefs:/game_data/*.json`), debounced reboot-persistent `starter_class` in `/config.ini`, live `HH:MM:SS` PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
 
 ## Exact Next Task
-> **Phase 2 — Goal 2.3 (Animated Tactile Cards — `CardWidget.h/.cpp`):**
-> 1. Build a reusable `180x104` tactile card widget (`CardWidget`) featuring rarity glow borders, AP cost badge, card-kind styling (`Attack`, `Defense`, `Utility`, `Mischief`, `Curse`), tap-to-inspect detail modal, and smooth LVGL lift/play/discard animations.
-> 2. Wire `CardWidget` into `UiShell`'s bottom dock for Dungeon mode with single-touch tap-to-arm, tap-again-or-confirm to play/inspect, and tactile I2S audio cues.
+> **Start Phase 3 — Goal 3.1 (PSRAM 2.5D Isometric Stage — `IsoRenderer.h/.cpp`):**
+> 1. Implement `IsoRenderer` mounting a PSRAM-allocated RGB565 `lv_canvas` directly inside `UiShell::stageContainer()` (`536x236` viewport) with zero internal SRAM framebuffer usage.
+> 2. Render a 2.5D isometric 5x4 room grid with raised stone tile edges, walls/doors/chests, hero & monster tokens (with HP pips and class/boss tinting), radial torch fog-of-war, and single-touch screen-to-iso tile picking (`screenToTile`) with active tile highlights.
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
@@ -18,6 +18,7 @@
 - [x] **Goal 1.3 — Non-Blocking I2S Audio Engine Verified:** `AudioEngine.h/.cpp` running on dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>` (`DOUT=4, BCLK=5, LRC=6`), main-loop `0x30` amp gate (`248` ON / `249` OFF with 500 ms idle-off), LittleFS 16-bit WAV streaming, PSRAM 24 kHz mono PCM playback, volume/mute controls, and Serial `BEEP`/`VOL`/`MUTE`/`PLAY`/`STOP` CLI.
 - [x] **Goal 2.1 — Dark-Fantasy Tavern/Dungeon LVGL Shell Verified:** `UiTheme.h/.cpp` and `UiShell.h/.cpp` verified on hardware with locked `800x480` four-zone layout (`800x44` top bar, `560x316` center stage with `536x236` viewport, `240x316` right inspector/controls, `800x120` 4-card `180x104` bottom dock), GT911 single-touch sizing (`>= 56x56` px), tactile I2S audio cues, pop-over **SYS** Hardware Diagnostics modal, and Serial `MODE`/`DIAG` CLI.
 - [x] **Goal 2.2 — 8-Class Data Engine & Persistent Class Selection Verified:** `GameData.h/.cpp`, `GameDataDefaults.h/.cpp`, and `[player] starter_class` in `AppConfig.h/.cpp` verified on hardware—allocates `GameDatabase` in PSRAM, parses via a PSRAM-backed ArduinoJson v7 allocator, auto-seeds missing `/game_data/{classes,cards,monsters,curses}.json` atomically on LittleFS (8 classes, 39 cards, 8 monsters, 4 Walk-of-Shame curses), wires live **NEXT CLASS** cycling + 2.5 s debounced `/config.ini` persistence and 4-card starter hands into `UiShell`, displays pack counts in **SYS**, and adds Serial `CLASS`/`DECK`/`RESEED` CLI.
+- [x] **Goal 2.3 — Animated Tactile Cards Verified:** `CardWidget.h/.cpp` integrated into `UiShell` bottom dock with `LV_OBJ_FLAG_OVERFLOW_VISIBLE`, rarity glow borders, card-kind color accent bar & tags (`ATK`/`DEF`/`UTL`/`MSC`/`CRS`), AP pill badge with affordability dimming, smooth LVGL lift/cast/discard/draw animations, single-touch Arm → Card Detail Modal (`PLAY`/`DISCARD`/`CLOSE`), live AP tracking, and Serial `AP [0-6]` CLI.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -40,10 +41,10 @@
 - [x] **Goal 1.2 — PSRAM Display, Touch & RTC:** Verified on hardware (`0x30`, `0x51`, `0x5D`, 7244 KB free PSRAM).
 - [x] **Goal 1.3 — Non-Blocking I2S Audio Engine:** Verified on hardware (`AudioEngine` Core 0 task, `<driver/i2s_std.h>`, `0x30` amp gate, chime/WAV/PSRAM PCM, volume/mute).
 
-### Phase 2: Dark-Fantasy UI, 8-Class JSON Loader & Card Widgets
+### Phase 2: Dark-Fantasy UI, 8-Class JSON Loader & Card Widgets *(COMPLETE)*
 - [x] **Goal 2.1 — Tavern/Dungeon LVGL Shell:** Verified on hardware (`UiTheme` + `UiShell`, `800x44` top bar, `560x316` stage, `240x316` right panel, `800x120` 4-card dock, `>= 56x56` px targets, **SYS** Diagnostics modal).
 - [x] **Goal 2.2 — 8-Class Data Engine:** Verified on hardware (`GameData` + `GameDataDefaults`, PSRAM database + ArduinoJson v7 allocator, LittleFS auto-seeding, 8 classes / 39 cards / 8 monsters / 4 curses, live class switcher with debounced `/config.ini` persistence & starter hands).
-- [ ] **Goal 2.3 — Animated Tactile Cards:** Build reusable `180x104` card widget with rarity glow, tap-to-inspect modal, and play/discard animation.
+- [x] **Goal 2.3 — Animated Tactile Cards:** Verified on hardware (`CardWidget` `180x104` cards with rarity glow, kind accents, AP affordability dimming, lift/cast/discard/draw animations, and tap-to-inspect Play/Discard modal).
 
 ### Phase 3: 2.5D Isometric Dungeon & Tactical Combat (Solo Loop)
 - [ ] **Goal 3.1 — PSRAM 2.5D Isometric Stage:** Implement `IsoRenderer` with isometric tiles, doors/chests, hero/monster sprites, and radial fog-of-war in PSRAM.
