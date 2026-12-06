@@ -8,8 +8,8 @@
 - `partitions_sunkpint_16mb.csv` — Custom 16 MB Flash layout: two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB internal LittleFS (`spiffs` subtype).
 - `include/lv_conf.h` — Single global LVGL v8.4 configuration resolved across all libraries via `-Iinclude`.
 - `shared/Protocol.h` — Single source of truth for packed binary structs, message enums, and inline CRC16 helpers.
-- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`, `IsoRenderer.h`, `ExplorationEngine.h`, `CombatEngine.h`, `WalkOfShame.h`.
-- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `IsoRenderer.cpp`, `ExplorationEngine.cpp`, `CombatEngine.cpp`, `WalkOfShame.cpp`, `main.cpp`.
+- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`, `IsoRenderer.h`, `ExplorationEngine.h`, `CombatEngine.h`, `WalkOfShame.h`, `TavernHub.h`.
+- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `IsoRenderer.cpp`, `ExplorationEngine.cpp`, `CombatEngine.cpp`, `WalkOfShame.cpp`, `TavernHub.cpp`, `main.cpp`.
 - `heltec_v4_r8/src/` — `main.cpp` (optional off-grid LoRa / ESP-NOW companion node).
 - `docs/ARCHITECTURE.md` — Static hardware truth, build flags, bus constraints, and game architecture.
 - `docs/STATE.md` — Rolling session checkpoint, active working files, and phased Goal roadmap.
@@ -31,13 +31,13 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - **Rear DIP Switch (`DO NOT CHANGE`):** Permanently set to **`0 0` (`mic&spk`)** on all fleet units. `GPIO4`/`GPIO5`/`GPIO6` are dedicated to I2S audio while `StorageManager` runs on internal LittleFS with zero SD/I2S bus conflict.
   - **I2C Bus (`Wire`):** `SDA=GPIO15`, `SCL=GPIO16` — STC8H1K28 (`0x30`), PCF8563/BM8563 RTC (`0x51`), GT911 touch (`0x5D` with wake pulse on `GPIO1`). All `Wire` traffic runs exclusively on Core 1.
   - **I2S Speaker Bus:** `DOUT=GPIO4`, `BCLK=GPIO5`, `LRC=GPIO6`, driven by `AudioEngine` on a dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>`. Amp gating via STC8H1K28 (`0x30`: `248` = ON, `249` = OFF with 500 ms idle-off) is executed strictly on Core 1 via `AudioEngine::tick()` -> `DisplayDriver::setAmpEnabled()`.
-  - **RGB565 Panel Bus:** `B0..B4 = 21, 47, 48, 45, 38`, `G0..G5 = 9, 10, 11, 12, 13, 14`, `R0..R4 = 7, 17, 18, 3, 46`, `DE=42`, `VSYNC=41`, `HSYNC=40`, `PCLK=39`, `freq_write = 14000000`.
+  - **RGB565 Panel Bus:** `B0..B4 = 21,47,48,45,38`, `G0..G5 = 9,10,11,12,13,14`, `R0..R4 = 7,17,18,3,46`, `DE=42`, `VSYNC=41`, `HSYNC=40`, `PCLK=39`, `freq_write = 14000000`.
   - **Never** assign touch reset to `GPIO38` (active RGB Blue bit `B4`) or backlight PWM to `GPIO2`.
   - **PSRAM Allocation:** Allocate LVGL v8.4 double draw buffers (`800x60` x 2), `GameDatabase` (`GameData`) and ArduinoJson v7 parse scratchpads, the `792x308` RGB565 `IsoRenderer` canvas (~476 KB), world state arrays, and streamed AI voice buffers in PSRAM (`ps_malloc`), never internal SRAM.
   - **Internal Storage (`LittleFS`) & MSPI Bus Discipline:** Serialized via `StorageManager` FreeRTOS mutex with atomic `.tmp` + `rename` writes. Because QIO Flash and Octal PSRAM share the ESP32-S3 MSPI bus, **never** write to LittleFS synchronously inside an LVGL touch callback—debounce/defer flash writes in `loop()` while audio is idle so sector erases never starve the RGB LCD GDMA FIFO.
   - **Single-Touch UX & Adaptive 800x480 Shell (`UiTheme` + `UiShell` + `CardWidget` + `IsoRenderer`):**
     - GT911 is single-touch—no dual-thumb virtual joysticks, minimum `>= 56x56` px buttons.
-    - **Tavern Mode:** `800x44` top status bar, `560x316` center stage, `240x316` right context panel (`DELVE FLOOR 1`, `AUDIO`, `SYS`), `800x120` bottom dock (`4` x `180x104` cards), and pop-over **SYS** Diagnostics & **Walk-of-Shame** modals.
+    - **Tavern Mode:** `800x44` top status bar, `560x316` center stage, `240x316` right context panel (`DELVE FLOOR 1`, `AUDIO`, `SYS`), `800x120` bottom dock (`4` x `180x104` cards with double-tap modal triggers), and pop-over **SYS** Diagnostics, **Tavern** (Bounty/Forge/Gossip), and **Walk-of-Shame** modals.
     - **Dungeon Mode (Full-Bleed):** Hides the right panel and Tavern header so `stageViewport_` expands to `800x316` (`792x308` PSRAM `IsoRenderer` canvas with `144x58` px tiles). Floating glass pills (Top-Left room/torch/block badge, Top-Right event toast) and a Bottom-Right `128x56` px context button (`END TURN` / `ALE STOP`) sit above the canvas without blocking tile taps; bottom dock keeps `LV_OBJ_FLAG_OVERFLOW_VISIBLE` for Arm → Inspect/Play/Discard card animations.
 
 ## 3. Optional Satellite Node: Heltec V4 R8 (RF / Off-Grid Bridge)
@@ -62,6 +62,7 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
 
 ## 5. Game Systems (Data-Driven on `littlefs:/game_data/`)
 - **PSRAM Data Engine (`GameData` + `GameDataDefaults`):** Auto-seeds `/game_data/{classes,cards,monsters,curses}.json` from Flash `.rodata` on first boot (atomic LittleFS writes) and parses all packs into a PSRAM-allocated `GameDatabase` (`8` starter classes, `39` cards including `3` Mischief and `4` Curse cards, `8` monsters, `4` knockout strikes) ready for Tier-1 Content OTA overrides. Active `starter_class` persists in `/config.ini` via debounced writes.
+- **Tavern Hub (`TavernHub`):** Zero-heap state for **Bounty Board** (3 contracts auto-tracking kills, room breaches, and chests with live `OPEN`/`ACTIVE`/`CLAIM` dock badges), **Forge & Brew** (Stew full heal, Torch 8/8 refill, Whetstone `+1` permanent delve DMG up to `+3` respecting Walk-of-Shame `+25%` surcharge), and **Tavern Gossip** (6-entry newest-first chronicle ring buffer).
 - **Exploration & Blind Encounters (`ExplorationEngine`):** Zero-heap BFS tap-to-move pathfinding (`160 ms/step`), Torch fuel pips (`0–8` scaling fog radius `1–3`), procedural 5x4 cellar room breaches with random Ale Stop shrines, and 3-choice blind d20 encounters (hidden DCs, uniform button styling, Fisher-Yates shuffled choice order, class `d20Bonus`).
 - **Tactical 5x4 Card Combat (`CombatEngine`):** Armed-card crimson/emerald target highlights, direct tap-monster-to-cast + modal auto-target, Defense block shields (`BLK`), Utility heals/damage charge, directional knockback (wall/pillar slams `+2`, spike trap `+4`, pit instant-kills), monster death + gold drops, room-clear `+20G` bonus, and enemy turn AI on **END TURN**.
 - **Progressive Knockout (`WalkOfShame`):**
@@ -70,7 +71,7 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - *Strike 3:* Visible glowing Dunce Cap sprite (`IsoEntity::dunceCap`), max AP `6 -> 5` until floor clear or bail.
   - *Strike 4+:* Stacking Soul-Debt (`+50G`/strike) requiring Tavern Penance bail (`PAY BAIL`) to clear.
 - **8 Starter Classes (`classes.json`):** Keg-Knight, Hex-Slinger, Back-Alley Bastard, Plague-Barber, Tax-Collector, Barrel-Mancer, Doom-Bard, Feral Janitor.
-- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip, Walk of Shame) -> 2.5D Isometric Delving (fog-of-war, traps, Ale Stop shrines, blind d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
+- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge & Brew, Tavern Gossip, Walk of Shame) -> 2.5D Isometric Delving (fog-of-war, traps, Ale Stop shrines, blind d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
 
 ## 6. C++ Hygiene & Anti-Regression Rules
 - **Header/Source Separation:** `.h` files contain `#pragma once`, `#include`s, `constexpr` constants, structs, and declarations only. Implementations live in `.cpp` files (unless explicitly `static inline`).

@@ -24,6 +24,8 @@ struct ShellCallbacks {
     void (*onCardDiscarded)(uint8_t slotIdx)                  = nullptr;
     void (*onDungeonAction)()                                 = nullptr;
     void (*onEncounterChoice)(uint8_t choiceIdx)              = nullptr;
+    void (*onTavernSlotOpened)(uint8_t slotIdx)               = nullptr;
+    void (*onTavernModalAction)(uint8_t actionIdx)            = nullptr;
     void (*onShameOpened)()                                   = nullptr;
     void (*onPayPenance)()                                    = nullptr;
     void (*onCycleClass)()                                    = nullptr;
@@ -82,6 +84,8 @@ public:
 
     void setDungeonRoomBadge(const char* text);
     void setDungeonAction(const char* label, bool isAleStop);
+    void setBountyStatus(const char* subtitle, const char* badge);
+    void setGossipCount(uint8_t count);
     void setWalkOfShameStatus(uint8_t strikes,
                               const char* subtitle,
                               const char* badge,
@@ -109,6 +113,15 @@ public:
     void closeEncounterModal();
     bool isEncounterModalOpen() const;
 
+    void openTavernModal(const char* title,
+                         const char* body,
+                         uint32_t borderHex,
+                         const char* const btnLabels[3],
+                         const bool btnEnabled[3],
+                         uint8_t btnCount);
+    void closeTavernModal();
+    bool isTavernModalOpen() const;
+
     void openShameModal(const char* headline,
                         const char* body,
                         uint32_t penanceCost,
@@ -127,6 +140,7 @@ private:
     void buildDiagnosticsModal(lv_obj_t* scr);
     void buildCardModal(lv_obj_t* scr);
     void buildEncounterModal(lv_obj_t* scr);
+    void buildTavernModal(lv_obj_t* scr);
     void buildShameModal(lv_obj_t* scr);
 
     void applyModeVisuals();
@@ -149,6 +163,8 @@ private:
     static void onCardCloseEvent(lv_event_t* e);
     static void onEncChoiceEvent(lv_event_t* e);
     static void onEncCloseEvent(lv_event_t* e);
+    static void onTavernActionEvent(lv_event_t* e);
+    static void onTavernCloseEvent(lv_event_t* e);
     static void onShamePayEvent(lv_event_t* e);
     static void onShameCloseEvent(lv_event_t* e);
 
@@ -158,6 +174,7 @@ private:
     int8_t         modalSlot_      = -1;
     bool           modalPlayable_  = false;
     bool           shameCanAfford_ = false;
+    bool           tavernBtnOk_[3] = {false, false, false};
     bool           initialized_    = false;
 
     const ClassDef* activeClass_    = nullptr;
@@ -166,6 +183,9 @@ private:
     uint8_t         availableAp_    = 6;
     const CardDef*  dungeonHand_[kDockSlotCount] = {nullptr, nullptr, nullptr, nullptr};
 
+    char    bountySub_[28]     = "Pick a Contract";
+    char    bountyBadge_[12]   = "OPEN";
+    char    gossipSub_[28]     = "Rumors & Recaps";
     uint8_t shameStrikes_      = 0;
     char    shameSub_[28]      = "Strikes: 0";
     char    shameBadge_[12]    = "CLEAN";
@@ -223,6 +243,14 @@ private:
     lv_obj_t* btnEncChoice_[3]   = {nullptr, nullptr, nullptr};
     lv_obj_t* lblEncChoice_[3]   = {nullptr, nullptr, nullptr};
     lv_obj_t* btnEncContinue_    = nullptr;
+
+    lv_obj_t* tavernBackdrop_    = nullptr;
+    lv_obj_t* tavernModalBox_    = nullptr;
+    lv_obj_t* lblTavernTitle_    = nullptr;
+    lv_obj_t* lblTavernBody_     = nullptr;
+    lv_obj_t* btnTavernAct_[3]   = {nullptr, nullptr, nullptr};
+    lv_obj_t* lblTavernAct_[3]   = {nullptr, nullptr, nullptr};
+    lv_obj_t* btnTavernClose_    = nullptr;
 
     lv_obj_t* shameBackdrop_     = nullptr;
     lv_obj_t* lblShameTitle_     = nullptr;

@@ -2,15 +2,13 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phases 1–3 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full solo loop: *The Rusty Tankard* Tavern Hub, full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (BFS pathfinding, Torch fuel pips, procedural room breaches, blind/shuffled 3-choice d20 encounters), `CombatEngine` (armed-card targeting, direct tap-to-cast, block/heal/knockback/AoE, pit/trap combos, enemy turn AI, room-clear rewards), `WalkOfShame` (Strikes 1–4+, Cursed Trait Card hand injection, Dunce Cap sprite, AP drop, Soul-Debt, Penance modal, floor-clear pardon), animated `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
+**Status:** **Phases 1–3 & Goal 4.1 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full solo loop: *The Rusty Tankard* Tavern Hub (`TavernHub` Bounty Board contracts, Forge & Brew shop with Walk-of-Shame `+25%` surcharge, 6-entry Tavern Gossip chronicle, and Walk-of-Shame Penance modal), full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (BFS pathfinding, Torch fuel pips, procedural room breaches, blind/shuffled 3-choice d20 encounters), `CombatEngine` (armed-card targeting, direct tap-to-cast, block/heal/knockback/AoE, pit/trap combos, enemy turn AI, room-clear rewards), `WalkOfShame` (Strikes 1–4+, Cursed Trait Card hand injection, Dunce Cap sprite, AP drop, Soul-Debt, floor-clear pardon), animated `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
 
 ## Exact Next Task
-> **Phase 4 — Goal 4.1 (The Rusty Tankard Screens):**
-> 1. Build interactive Tavern Hub modals/screens for the remaining three bottom-dock cards:
->    - **BOUNTY BOARD:** Pick tonight's delve contract (target floor/room goal, modifier, and gold payout).
->    - **FORGE & BREW:** Spend gold (respecting Walk-of-Shame `+25%` surcharge) on healing tonics, torch refills, and weapon/armor upgrades.
->    - **TAVERN GOSSIP:** Rolling chronicle log of recent kills, d20 rolls, room clears, and Walk-of-Shame knockouts.
-> 2. Wire double-tap dock triggers in `UiShell` and state tracking in `main.cpp`.
+> **Phase 4 — Goal 4.2 (Gear, Banking & Penance):**
+> 1. Add a Tavern **Gold Vault** (bank unbanked delve gold safely so Walk-of-Shame `-15%` penalties only hit carried gold; withdraw/deposit from Tavern).
+> 2. Add **Equipment Slots** (Weapon / Armor / Trinket with stat bonuses to max HP, starting Block, or bonus DMG) and tie Strike 2 confiscation to unequipped loot.
+> 3. Expand Penance options (pay bail from vaulted or carried gold, or clear strikes via Penance Bounty).
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
@@ -26,6 +24,7 @@
 - [x] **Goal 3.2 — Exploration, BFS Pathfinding & Blind d20 Encounters Verified:** `ExplorationEngine.h/.cpp` integrated with zero-heap BFS pathfinding (`160 ms/step`), Torch fuel pips (`0–8` scaling radius `1–3`), doorway breach transitions into procedural 5x4 rooms with random Ale Stop spawns, 6-event 3-choice blind d20 encounters (hidden DCs, uniform buttons, Fisher-Yates shuffled order, class `d20Bonus`), and Serial `BREACH`/`ROLL` CLI.
 - [x] **Goal 3.3 — 5x4 Card Combat & Juice Verified:** `CombatEngine.h/.cpp` integrated with armed-card crimson/emerald target highlights, direct tap-monster-to-cast + modal auto-target, Defense block (`BLK`), Utility heal/charge, directional knockback (wall/pillar slam `+2`, spike trap `+4`, pit instant-kill), monster death + gold drops, room-clear `+20G` reward, enemy turn AI on **END TURN**, floating popups, screen-shake, and KO return-to-Tavern hook.
 - [x] **Goal 3.4 — Walk-of-Shame Knockout System Verified:** `WalkOfShame.h/.cpp` integrated with progressive Strikes 1–4+ (50% wake HP, `-15%` unbanked gold, Cursed Trait Card injected into Dungeon slot 4, `+25%` shop surcharge + black-eye flag, glowing **Dunce Cap** sprite via `IsoEntity::dunceCap` + `-1` max AP, stacking Soul-Debt), live Tavern **WALK OF SHAME** dock card & Penance modal (`PAY BAIL`), automatic floor-clear Dunce Cap pardon, and Serial `KO`/`PENANCE` CLI.
+- [x] **Goal 4.1 — The Rusty Tankard Screens Verified:** `TavernHub.h/.cpp` integrated with reusable `UiShell` Tavern Modal (`openTavernModal()`), double-tap dock triggers for **BOUNTY BOARD** (3 contracts, auto-tracked kills/breaches/chests, live `OPEN`/`ACTIVE`/`CLAIM` badge), **FORGE & BREW** (Stew full heal, Torch 8/8 refill, Whetstone `+1` permanent delve DMG up to `+3` respecting Walk-of-Shame `+25%` surcharge), **TAVERN GOSSIP** (6-entry newest-first ring buffer), and Serial `GOSSIP` CLI.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -60,7 +59,7 @@
 - [x] **Goal 3.4 — Walk-of-Shame Knockout System**
 
 ### Phase 4: Tavern Hub & Persistent Saves
-- [ ] **Goal 4.1 — The Rusty Tankard Screens:** Build Bounty Board, Forge/Apothecary, and Tavern Gossip log screens.
+- [x] **Goal 4.1 — The Rusty Tankard Screens:** Verified on hardware (`TavernHub` Bounty Board, Forge & Brew, and Tavern Gossip modals + live dock badges).
 - [ ] **Goal 4.2 — Gear, Banking & Penance:** Add equipment slots, gold vault, and Hangover/Dunce-Cap/Soul-Debt clearing mechanics.
 - [ ] **Goal 4.3 — Atomic Local Saves:** Save/restore character progression, gear, and active floor state cleanly to LittleFS.
 

@@ -22,14 +22,14 @@ struct TavernSlotPreset {
 };
 
 constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
-    {"BOUNTY BOARD", "Floor 1 Contracts", "QUEST", "HUB",
-     "Pick tonight's delve contract, boss modifier, and tavern wager.",
+    {"BOUNTY BOARD", "Pick a Contract", "QUEST", "OPEN",
+     "Tap again to pick or claim tonight's cellar delve contract.",
      RarityTier::kLegendary, UiColors::kGold},
     {"FORGE & BREW", "Gear & Tonics", "SHOP", "GOLD",
-     "Upgrade battered iron, bank unspent gold, or buy questionable stew.",
+     "Tap again to buy Stew (Heal), Torch Refills, or Whetstone upgrades.",
      RarityTier::kUncommon, UiColors::kEmerald},
     {"TAVERN GOSSIP", "Rumors & Recaps", "LORE", "LOG",
-     "Catch up on local rumors, party deaths, and Gemini bartender banter.",
+     "Tap again to read recent cellar kills, d20 rolls, and tavern banter.",
      RarityTier::kRare, UiColors::kArcane},
     {"WALK OF SHAME", "Strikes: 0", "CURSE", "CLEAN",
      "No active Hangover, Dunce Cap, or Soul-Debt penalties.",
@@ -109,6 +109,7 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
     buildDiagnosticsModal(scr);
     buildCardModal(scr);
     buildEncounterModal(scr);
+    buildTavernModal(scr);
     buildShameModal(scr);
 
     initialized_ = true;
@@ -120,6 +121,7 @@ void UiShell::setMode(ShellMode mode) {
     if (!initialized_) return;
     closeCardModal();
     closeEncounterModal();
+    closeTavernModal();
     closeShameModal();
     mode_         = mode;
     selectedSlot_ = -1;
@@ -167,6 +169,17 @@ void UiShell::setDungeonAction(const char* label, bool isAleStop) {
     lv_obj_set_style_bg_color(btnDungeonAction_, lv_color_hex(isAleStop ? UiColors::kBrassDark : UiColors::kBgPanel), LV_PART_MAIN);
     lv_obj_set_style_border_color(btnDungeonAction_, lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kBorderBrass), LV_PART_MAIN);
     lv_obj_set_style_text_color(lblDungeonAction_, lv_color_hex(isAleStop ? UiColors::kGold : UiColors::kTextParchment), LV_PART_MAIN);
+}
+
+void UiShell::setBountyStatus(const char* subtitle, const char* badge) {
+    if (subtitle != nullptr) std::snprintf(bountySub_, sizeof(bountySub_), "%s", subtitle);
+    if (badge != nullptr)    std::snprintf(bountyBadge_, sizeof(bountyBadge_), "%s", badge);
+    if (initialized_ && mode_ == ShellMode::kTavern) refreshDockCards();
+}
+
+void UiShell::setGossipCount(uint8_t count) {
+    std::snprintf(gossipSub_, sizeof(gossipSub_), "%u Entries", static_cast<unsigned>(count));
+    if (initialized_ && mode_ == ShellMode::kTavern) refreshDockCards();
 }
 
 void UiShell::setWalkOfShameStatus(uint8_t strikes, const char* subtitle,
@@ -251,7 +264,7 @@ void UiShell::setInspectorText(const char* title, const char* body) {
 void UiShell::openDiagnostics(bool open) {
     if (!initialized_ || diagBackdrop_ == nullptr) return;
     if (open) {
-        closeCardModal(); closeEncounterModal(); closeShameModal();
+        closeCardModal(); closeEncounterModal(); closeTavernModal(); closeShameModal();
         lv_obj_clear_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(diagBackdrop_);
     } else {
@@ -305,7 +318,7 @@ bool UiShell::isCardModalOpen() const {
 
 void UiShell::openEncounterModal(const EncounterDef& enc, const uint8_t choiceOrder[3], int8_t classBonus) {
     if (!initialized_ || encBackdrop_ == nullptr) return;
-    closeCardModal(); closeShameModal(); openDiagnostics(false);
+    closeCardModal(); closeTavernModal(); closeShameModal(); openDiagnostics(false);
 
     lv_label_set_text(lblEncTitle_, enc.title);
     lv_label_set_text_fmt(lblEncBonus_, "d20 %+d", static_cast<int>(classBonus));
@@ -349,9 +362,53 @@ bool UiShell::isEncounterModalOpen() const {
     return initialized_ && encBackdrop_ != nullptr && !lv_obj_has_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
+void UiShell::openTavernModal(const char* title, const char* body, uint32_t borderHex,
+                              const char* const btnLabels[3], const bool btnEnabled[3], uint8_t btnCount) {
+    if (!initialized_ || tavernBackdrop_ == nullptr) return;
+    closeCardModal(); closeEncounterModal(); closeShameModal(); openDiagnostics(false);
+
+    lv_obj_set_style_border_color(tavernModalBox_, lv_color_hex(borderHex), LV_PART_MAIN);
+    lv_label_set_text(lblTavernTitle_, (title != nullptr) ? title : "TAVERN");
+    lv_obj_set_style_text_color(lblTavernTitle_, lv_color_hex(borderHex), LV_PART_MAIN);
+    lv_label_set_text(lblTavernBody_, (body != nullptr) ? body : "");
+
+    for (uint8_t i = 0; i < 3; ++i) {
+        const bool show = (i < btnCount) && (btnLabels != nullptr) && (btnLabels[i] != nullptr);
+        tavernBtnOk_[i] = show && (btnEnabled == nullptr || btnEnabled[i]);
+        if (show) {
+            lv_label_set_text(lblTavernAct_[i], btnLabels[i]);
+            lv_obj_set_style_opa(btnTavernAct_[i], tavernBtnOk_[i] ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
+            if (tavernBtnOk_[i]) lv_obj_add_flag(btnTavernAct_[i], LV_OBJ_FLAG_CLICKABLE);
+            else lv_obj_clear_flag(btnTavernAct_[i], LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(btnTavernAct_[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(btnTavernAct_[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (btnCount == 0U) {
+        lv_obj_set_pos(btnTavernClose_, 202, 222);
+        lv_obj_set_size(btnTavernClose_, 220, 60);
+    } else {
+        lv_obj_set_pos(btnTavernClose_, 474, 222);
+        lv_obj_set_size(btnTavernClose_, 148, 60);
+    }
+
+    lv_obj_clear_flag(tavernBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(tavernBackdrop_);
+}
+
+void UiShell::closeTavernModal() {
+    if (initialized_ && tavernBackdrop_ != nullptr) lv_obj_add_flag(tavernBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+bool UiShell::isTavernModalOpen() const {
+    return initialized_ && tavernBackdrop_ != nullptr && !lv_obj_has_flag(tavernBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
 void UiShell::openShameModal(const char* headline, const char* body, uint32_t penanceCost, bool canAfford) {
     if (!initialized_ || shameBackdrop_ == nullptr) return;
-    closeCardModal(); closeEncounterModal(); openDiagnostics(false);
+    closeCardModal(); closeEncounterModal(); closeTavernModal(); openDiagnostics(false);
 
     shameCanAfford_ = (penanceCost > 0U) && canAfford;
     lv_label_set_text(lblShameTitle_, (headline != nullptr) ? headline : "WALK OF SHAME");
@@ -544,6 +601,29 @@ void UiShell::buildEncounterModal(lv_obj_t* scr) {
     lv_obj_add_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
 }
 
+void UiShell::buildTavernModal(lv_obj_t* scr) {
+    tavernBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
+    lv_obj_add_flag(tavernBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    tavernModalBox_ = lv_obj_create(tavernBackdrop_);
+    lv_obj_remove_style_all(tavernModalBox_); lv_obj_add_style(tavernModalBox_, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(tavernModalBox_, 660, 320); lv_obj_center(tavernModalBox_); lv_obj_clear_flag(tavernModalBox_, LV_OBJ_FLAG_SCROLLABLE);
+
+    lblTavernTitle_ = makeLabel(tavernModalBox_, UiTheme::fontLarge(), UiColors::kGold, "TAVERN");
+    lblTavernBody_  = makeLabel(tavernModalBox_, UiTheme::fontSmall(), UiColors::kTextParchment, "");
+    lv_obj_set_pos(lblTavernBody_, 0, 42); lv_obj_set_size(lblTavernBody_, 624, 170);
+    lv_label_set_long_mode(lblTavernBody_, LV_LABEL_LONG_WRAP);
+
+    for (uint8_t i = 0; i < 3; ++i) {
+        btnTavernAct_[i] = makeActionBtn(
+            tavernModalBox_, static_cast<lv_coord_t>(i * 158), 222, 148, 60,
+            UiTheme::btnBrassStyle(), "ACTION", &lblTavernAct_[i]
+        );
+        lv_obj_add_event_cb(btnTavernAct_[i], onTavernActionEvent, LV_EVENT_CLICKED, this);
+    }
+    btnTavernClose_ = makeActionBtn(tavernModalBox_, 474, 222, 148, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr);
+    lv_obj_add_event_cb(btnTavernClose_, onTavernCloseEvent, LV_EVENT_CLICKED, this);
+}
+
 void UiShell::buildShameModal(lv_obj_t* scr) {
     shameBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle());
     lv_obj_add_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
@@ -605,9 +685,9 @@ void UiShell::applyModeVisuals() {
         lv_obj_set_style_radius(stageViewport_, 8, LV_PART_MAIN);
 
         lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
-        lv_label_set_text(lblStageSub_, "Tavern Hub  |  Choose Class, Bank Gold & Take Bounties");
+        lv_label_set_text(lblStageSub_, "Tavern Hub  |  Double-tap any dock card to open");
         lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
-        setInspectorText("TAVERN HUB", "Cycle starter classes in the Tavern or tap DELVE FLOOR 1.");
+        setInspectorText("TAVERN HUB", "Cycle classes, double-tap dock cards, or tap DELVE FLOOR 1.");
     }
     refreshStageViewport();
     refreshDockCards();
@@ -637,9 +717,9 @@ void UiShell::refreshDockCards() {
             const TavernSlotPreset& p = kTavernSlots[i];
             CardVisualSpec spec{};
             spec.title      = p.title;
-            spec.subtitle   = (i == 3U) ? shameSub_ : p.subtitle;
+            spec.subtitle   = (i == 0U) ? bountySub_ : ((i == 2U) ? gossipSub_ : ((i == 3U) ? shameSub_ : p.subtitle));
             spec.tagText    = p.tag;
-            spec.badgeText  = (i == 3U) ? shameBadge_ : p.badge;
+            spec.badgeText  = (i == 0U) ? bountyBadge_ : ((i == 3U) ? shameBadge_ : p.badge);
             spec.rarity     = (i == 3U && shameStrikes_ > 0U) ? RarityTier::kEpic : p.rarity;
             spec.accentHex  = (i == 3U && shameStrikes_ > 0U) ? UiColors::kCrimson : p.accentHex;
             spec.affordable = true;
@@ -677,9 +757,9 @@ void UiShell::handleDockTap(uint8_t slotIdx) {
         openCardModal(slotIdx);
         return;
     }
-    if (mode_ == ShellMode::kTavern && slotIdx == 3U && selectedSlot_ == 3 && cb_.onShameOpened != nullptr) {
-        cb_.onShameOpened();
-        return;
+    if (mode_ == ShellMode::kTavern && selectedSlot_ == static_cast<int8_t>(slotIdx)) {
+        if (slotIdx == 3U && cb_.onShameOpened != nullptr) { cb_.onShameOpened(); return; }
+        if (slotIdx < 3U && cb_.onTavernSlotOpened != nullptr) { cb_.onTavernSlotOpened(slotIdx); return; }
     }
     selectDockSlot(slotIdx);
     if (cb_.onDockSlotTapped != nullptr) cb_.onDockSlotTapped(mode_, slotIdx);
@@ -707,6 +787,7 @@ void UiShell::onDiagAudioEvent(lv_event_t* e)     { auto* s = static_cast<UiShel
 void UiShell::onDiagReloadEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onReloadFs) s->cb_.onReloadFs(); }
 void UiShell::onCardCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeCardModal(); }
 void UiShell::onEncCloseEvent(lv_event_t* e)      { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeEncounterModal(); }
+void UiShell::onTavernCloseEvent(lv_event_t* e)   { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeTavernModal(); }
 void UiShell::onShameCloseEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeShameModal(); }
 
 void UiShell::onCardPlayEvent(lv_event_t* e) {
@@ -731,6 +812,18 @@ void UiShell::onEncChoiceEvent(lv_event_t* e) {
     lv_obj_t* target = lv_event_get_target(e);
     for (uint8_t i = 0; i < 3; ++i) {
         if (s->btnEncChoice_[i] == target) { s->cb_.onEncounterChoice(i); return; }
+    }
+}
+
+void UiShell::onTavernActionEvent(lv_event_t* e) {
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || !s->cb_.onTavernModalAction) return;
+    lv_obj_t* target = lv_event_get_target(e);
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (s->btnTavernAct_[i] == target && s->tavernBtnOk_[i]) {
+            s->cb_.onTavernModalAction(i);
+            return;
+        }
     }
 }
 
