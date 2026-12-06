@@ -8,6 +8,7 @@
 #include "AppConfig.h"
 #include "AudioEngine.h"
 #include "DisplayDriver.h"
+#include "GameData.h"
 #include "Protocol.h"
 #include "RtcClock.h"
 #include "StorageManager.h"
@@ -24,17 +25,20 @@ uint16_t g_seqNum          = 0;
 uint32_t g_tapCount        = 0;
 uint32_t g_lastHeartbeatMs = 0;
 uint32_t g_lastClockMs     = 0;
+uint8_t  g_activeClassIdx  = 0;
 
 sunkpint::StorageManager g_storage;
 sunkpint::AppConfig      g_config;
 sunkpint::RtcClock       g_rtc;
 sunkpint::AudioEngine    g_audio;
+sunkpint::GameData       g_gameData;
 sunkpint::UiShell        g_ui;
 sunkpint::DiagTelemetry  g_diag{};
 
 bool g_displayReady = false;
 bool g_fsMounted    = false;
 bool g_cfgLoaded    = false;
+bool g_dataLoaded   = false;
 bool g_rtcReady     = false;
 bool g_audioReady   = false;
 
@@ -72,34 +76,68 @@ void refreshTopBar() {
         return;
     }
     const sunkpint::AppConfigData& cfg = g_config.data();
+    const sunkpint::ClassDef* cls      = g_gameData.classAt(g_activeClassIdx);
+
     sunkpint::TopBarState bar{};
     bar.isMaster = g_config.isMaster();
     bar.seatId   = cfg.seatId;
-    std::snprintf(bar.heroName, sizeof(bar.heroName), "%s",
-                  cfg.deviceName[0] ? cfg.deviceName : "Keg-Knight");
-    bar.hp    = 24;
-    bar.maxHp = 24;
-    bar.ap    = 6;
-    bar.maxAp = 6;
-    bar.gold  = 50;
+    if (cls != nullptr) {
+        std::snprintf(bar.heroName, sizeof(bar.heroName), "%s", cls->name);
+        bar.hp    = cls->baseHp;
+        bar.maxHp = cls->baseHp;
+        bar.ap    = cls->baseAp;
+        bar.maxAp = cls->baseAp;
+        bar.gold  = cls->startGold;
+    } else {
+        std::snprintf(bar.heroName, sizeof(bar.heroName), "%s",
+                      cfg.deviceName[0] ? cfg.deviceName : "Keg-Knight");
+        bar.hp    = 24;
+        bar.maxHp = 24;
+        bar.ap    = 6;
+        bar.maxAp = 6;
+        bar.gold  = 50;
+    }
     bar.muted = g_audioReady ? g_audio.isMuted() : cfg.muted;
     g_ui.updateTopBar(bar);
+}
+
+void syncActiveClassToUi() {
+    const uint8_t total = g_gameData.classCount();
+    if (total == 0U) {
+        g_activeClassIdx = 0U;
+    } else if (g_activeClassIdx >= total) {
+        g_activeClassIdx = 0U;
+    }
+
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    const sunkpint::CardDef* hand[sunkpint::kStarterDeckSize] = {nullptr, nullptr, nullptr, nullptr};
+    g_gameData.getStarterDeck(g_activeClassIdx, hand);
+
+    if (g_displayReady) {
+        g_ui.setActiveClass(cls, g_activeClassIdx, total);
+        g_ui.setDungeonHand(hand);
+        refreshTopBar();
+    }
 }
 
 void refreshDiagnosticsPanel() {
     if (!g_displayReady) {
         return;
     }
-    g_diag.nodeId      = g_nodeId;
-    g_diag.fsMounted   = g_fsMounted;
-    g_diag.fsUsedKb    = g_fsMounted ? static_cast<uint32_t>(g_storage.usedBytes() / 1024ULL) : 0U;
-    g_diag.fsTotalKb   = g_fsMounted ? static_cast<uint32_t>(g_storage.totalBytes() / 1024ULL) : 0U;
-    g_diag.cfgLoaded   = g_cfgLoaded;
-    g_diag.rtcPresent  = g_rtc.isPresent();
-    g_diag.audioReady  = g_audioReady;
-    g_diag.volumePct   = g_audioReady ? g_audio.volume() : g_config.data().volume;
-    g_diag.muted       = g_audioReady ? g_audio.isMuted() : g_config.data().muted;
-    g_diag.tapCount    = g_tapCount;
+    g_diag.nodeId       = g_nodeId;
+    g_diag.fsMounted    = g_fsMounted;
+    g_diag.fsUsedKb     = g_fsMounted ? static_cast<uint32_t>(g_storage.usedBytes() / 1024ULL) : 0U;
+    g_diag.fsTotalKb    = g_fsMounted ? static_cast<uint32_t>(g_storage.totalBytes() / 1024ULL) : 0U;
+    g_diag.cfgLoaded    = g_cfgLoaded;
+    g_diag.classCount   = g_gameData.classCount();
+    g_diag.cardCount    = g_gameData.cardCount();
+    g_diag.monsterCount = g_gameData.monsterCount();
+    g_diag.curseCount   = g_gameData.curseCount();
+    g_diag.rtcPresent   = g_rtc.isPresent();
+    g_diag.audioReady   = g_audioReady;
+    g_diag.volumePct    = g_audioReady ? g_audio.volume() : g_config.data().volume;
+    g_diag.muted        = g_audioReady ? g_audio.isMuted() : g_config.data().muted;
+    g_diag.tapCount     = g_tapCount;
     g_ui.updateDiagnostics(g_diag);
 }
 
@@ -129,14 +167,45 @@ void refreshClockHud() {
     g_ui.updateClockText(clockBuf, now.voltageLow);
 }
 
-void initStorageAndConfig() {
-    g_fsMounted = g_storage.begin();
-    g_cfgLoaded = g_config.load(g_storage);
+void reloadAllFromFs(bool forceReseed) {
+    if (g_audioReady) {
+        g_audio.stop();
+    }
+    g_storage.end();
+    g_fsMounted  = g_storage.begin();
+    g_cfgLoaded  = g_config.load(g_storage);
+    g_dataLoaded = g_gameData.load(g_storage, forceReseed);
     g_config.logSummary();
     applyConfigBrightness();
     applyConfigAudio();
-    refreshTopBar();
+    syncActiveClassToUi();
     refreshDiagnosticsPanel();
+}
+
+void logActiveDeck() {
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    if (cls == nullptr) {
+        Serial.println("[DATA] No active class loaded.");
+        return;
+    }
+    Serial.printf("[DECK] %s (%s) — HP %u | AP %u | %uG | d20 %+d\n",
+                  cls->name, cls->title,
+                  static_cast<unsigned>(cls->baseHp),
+                  static_cast<unsigned>(cls->baseAp),
+                  static_cast<unsigned>(cls->startGold),
+                  static_cast<int>(cls->d20Bonus));
+
+    const sunkpint::CardDef* hand[sunkpint::kStarterDeckSize] = {nullptr, nullptr, nullptr, nullptr};
+    const uint8_t count = g_gameData.getStarterDeck(g_activeClassIdx, hand);
+    for (uint8_t i = 0; i < count; ++i) {
+        const sunkpint::CardDef* c = hand[i];
+        Serial.printf("  [%u] %s (%u AP | Pow %u | Rng %u): %s\n",
+                      static_cast<unsigned>(i + 1U), c->name,
+                      static_cast<unsigned>(c->apCost),
+                      static_cast<unsigned>(c->power),
+                      static_cast<unsigned>(c->range),
+                      c->shortEffect);
+    }
 }
 
 void onShellModeChanged(sunkpint::ShellMode newMode) {
@@ -146,6 +215,21 @@ void onShellModeChanged(sunkpint::ShellMode newMode) {
     }
     Serial.printf("[UI] Mode switched to %s\n",
                   newMode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN");
+    refreshDiagnosticsPanel();
+}
+
+void onShellCycleClass() {
+    ++g_tapCount;
+    const uint8_t total = g_gameData.classCount();
+    if (total == 0U) {
+        return;
+    }
+    g_activeClassIdx = static_cast<uint8_t>((g_activeClassIdx + 1U) % total);
+    if (g_audioReady) {
+        g_audio.playTone(620, 40);
+    }
+    syncActiveClassToUi();
+    logActiveDeck();
     refreshDiagnosticsPanel();
 }
 
@@ -187,12 +271,8 @@ void onShellTestAudio() {
 
 void onShellReloadFs() {
     ++g_tapCount;
-    Serial.println("[FS] Reloading LittleFS & /config.ini from Diagnostics...");
-    if (g_audioReady) {
-        g_audio.stop();
-    }
-    g_storage.end();
-    initStorageAndConfig();
+    Serial.println("[FS] Reloading LittleFS, /config.ini & /game_data from Diagnostics...");
+    reloadAllFromFs(false);
 }
 
 void updateHeartbeatAndTelemetry() {
@@ -274,6 +354,44 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0') {
         g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen());
         refreshDiagnosticsPanel();
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "DECK") && line[4] == '\0') {
+        logActiveDeck();
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0') {
+        Serial.println("[DATA] Force-reseeding /game_data/*.json from built-in defaults...");
+        reloadAllFromFs(true);
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "CLASS") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
+        const char* arg = skipSpaces(line + 5);
+        const uint8_t total = g_gameData.classCount();
+        if (*arg == '\0') {
+            for (uint8_t i = 0; i < total; ++i) {
+                const sunkpint::ClassDef* c = g_gameData.classAt(i);
+                Serial.printf(" %c [%u] %s — %s (HP %u, AP %u, %uG)\n",
+                              (i == g_activeClassIdx) ? '*' : ' ',
+                              static_cast<unsigned>(i + 1U), c->name, c->title,
+                              static_cast<unsigned>(c->baseHp),
+                              static_cast<unsigned>(c->baseAp),
+                              static_cast<unsigned>(c->startGold));
+            }
+        } else {
+            char* endPtr = nullptr;
+            const unsigned long pick = std::strtoul(arg, &endPtr, 10);
+            if (endPtr != arg && *endPtr == '\0' && pick >= 1UL && pick <= total) {
+                g_activeClassIdx = static_cast<uint8_t>(pick - 1UL);
+                syncActiveClassToUi();
+                logActiveDeck();
+            } else {
+                Serial.printf("[DATA] Usage: CLASS [1-%u]\n", static_cast<unsigned>(total));
+            }
+        }
         return;
     }
 
@@ -382,7 +500,7 @@ void handleSerialCommand(char* line) {
         return;
     }
 
-    Serial.println("[CLI] Commands: MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
+    Serial.println("[CLI] Commands: CLASS [1-8] | DECK | RESEED | MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
 }
 
 void pollSerialCli() {
@@ -414,9 +532,10 @@ void setup() {
     sunkpint::RtcClock::logI2cBusScan();
     g_rtcReady = g_rtc.begin(true);
 
-    Serial.println("=== CrowPanel Advance 5.0: Mounting LittleFS & Config ===");
-    g_fsMounted = g_storage.begin();
-    g_cfgLoaded = g_config.load(g_storage);
+    Serial.println("=== CrowPanel Advance 5.0: Mounting LittleFS, Config & GameData ===");
+    g_fsMounted  = g_storage.begin();
+    g_cfgLoaded  = g_config.load(g_storage);
+    g_dataLoaded = g_gameData.load(g_storage, false);
     g_config.logSummary();
     applyConfigBrightness();
 
@@ -428,11 +547,12 @@ void setup() {
         sunkpint::ShellCallbacks cb{};
         cb.onModeChanged    = onShellModeChanged;
         cb.onDockSlotTapped = onShellDockTapped;
+        cb.onCycleClass     = onShellCycleClass;
         cb.onMuteToggled    = onShellMuteToggled;
         cb.onTestAudio      = onShellTestAudio;
         cb.onReloadFs       = onShellReloadFs;
         g_ui.init(cb);
-        refreshTopBar();
+        syncActiveClassToUi();
         refreshClockHud();
         refreshDiagnosticsPanel();
     } else {
@@ -440,9 +560,9 @@ void setup() {
     }
 
     updateHeartbeatAndTelemetry();
-    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Audio=%d)\n",
+    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Data=%d, Audio=%d)\n",
                   g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0,
-                  g_fsMounted ? 1 : 0, g_audioReady ? 1 : 0);
+                  g_fsMounted ? 1 : 0, g_dataLoaded ? 1 : 0, g_audioReady ? 1 : 0);
 
     if (g_audioReady) {
         g_audio.playTestChime();
