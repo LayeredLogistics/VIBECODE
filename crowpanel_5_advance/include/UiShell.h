@@ -19,6 +19,7 @@ struct ShellCallbacks {
     void (*onDockSlotTapped)(ShellMode mode, uint8_t slotIdx) = nullptr;
     void (*onCardPlayed)(uint8_t slotIdx)                     = nullptr;
     void (*onCardDiscarded)(uint8_t slotIdx)                  = nullptr;
+    void (*onDungeonAction)()                                 = nullptr;
     void (*onCycleClass)()                                    = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
     void (*onTestAudio)()                                     = nullptr;
@@ -73,6 +74,9 @@ public:
     void setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp);
     void setAvailableAp(uint8_t availableAp);
 
+    void setDungeonRoomBadge(const char* text);
+    void setDungeonAction(const char* label, bool isAleStop);
+
     void animateCardPlay(uint8_t slotIdx, bool autoRedraw = true);
     void animateCardDiscard(uint8_t slotIdx, bool autoRedraw = true);
 
@@ -93,6 +97,7 @@ public:
 private:
     void buildTopBar(lv_obj_t* scr);
     void buildStage(lv_obj_t* scr);
+    void buildDungeonHud();
     void buildRightPanel(lv_obj_t* scr);
     void buildBottomDock(lv_obj_t* scr);
     void buildDiagnosticsModal(lv_obj_t* scr);
@@ -106,6 +111,7 @@ private:
 
     static void onDockCardTapped(uint8_t slotIdx, void* userData);
     static void onModeBtnEvent(lv_event_t* e);
+    static void onDungeonActionEvent(lv_event_t* e);
     static void onCycleClassEvent(lv_event_t* e);
     static void onMuteBtnEvent(lv_event_t* e);
     static void onDiagOpenEvent(lv_event_t* e);
@@ -140,6 +146,14 @@ private:
     lv_obj_t* stageViewport_     = nullptr;
     lv_obj_t* lblStageInfo_      = nullptr;
     lv_obj_t* btnNextClass_      = nullptr;
+
+    lv_obj_t* hudRoomPill_       = nullptr;
+    lv_obj_t* lblHudRoom_        = nullptr;
+    lv_obj_t* hudToastPill_      = nullptr;
+    lv_obj_t* lblHudToastTitle_  = nullptr;
+    lv_obj_t* lblHudToastBody_   = nullptr;
+    lv_obj_t* btnDungeonAction_  = nullptr;
+    lv_obj_t* lblDungeonAction_  = nullptr;
 
     lv_obj_t* rightPanel_        = nullptr;
     lv_obj_t* lblInspectorTitle_ = nullptr;

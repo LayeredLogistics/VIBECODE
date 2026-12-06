@@ -14,6 +14,7 @@
 #include "RtcClock.h"
 #include "StorageManager.h"
 #include "UiShell.h"
+#include "UiTheme.h"
 
 namespace {
 
@@ -81,19 +82,34 @@ bool isTileWalkable(sunkpint::IsoTileType type) {
            type == sunkpint::IsoTileType::kWetFloor;
 }
 
-void applyConfigBrightness() {
-    if (!g_displayReady) {
-        return;
+bool isHeroNearAleStop() {
+    if (g_room.entityCount == 0U || !g_room.entities[0].alive) {
+        return false;
     }
+    const uint8_t hCol = g_room.entities[0].col;
+    const uint8_t hRow = g_room.entities[0].row;
+    for (uint8_t r = 0; r < sunkpint::kIsoRows; ++r) {
+        for (uint8_t c = 0; c < sunkpint::kIsoCols; ++c) {
+            if (g_room.tiles[r][c] == sunkpint::IsoTileType::kAleStop) {
+                const int32_t dist = std::abs(static_cast<int32_t>(c) - static_cast<int32_t>(hCol)) +
+                                     std::abs(static_cast<int32_t>(r) - static_cast<int32_t>(hRow));
+                if (dist <= 1) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void applyConfigBrightness() {
+    if (!g_displayReady) return;
     const uint8_t pct = g_config.data().brightness;
-    const uint8_t raw = static_cast<uint8_t>((static_cast<uint16_t>(pct) * 255U) / 100U);
-    DisplayDriver::setBrightness(raw);
+    DisplayDriver::setBrightness(static_cast<uint8_t>((static_cast<uint16_t>(pct) * 255U) / 100U));
 }
 
 void applyConfigAudio() {
-    if (!g_audioReady) {
-        return;
-    }
+    if (!g_audioReady) return;
     g_audio.setVolume(g_config.data().volume);
     g_audio.setMuted(g_config.data().muted);
 }
@@ -101,9 +117,7 @@ void applyConfigAudio() {
 void restoreClassFromConfig() {
     g_activeClassIdx = 0U;
     const uint8_t total = g_gameData.classCount();
-    if (total == 0U) {
-        return;
-    }
+    if (total == 0U) return;
 
     const sunkpint::ClassDef* saved = g_gameData.findClassById(g_config.data().starterClass);
     if (saved == nullptr) {
@@ -111,7 +125,6 @@ void restoreClassFromConfig() {
                       g_config.data().starterClass, g_gameData.classAt(0U)->id);
         return;
     }
-
     for (uint8_t i = 0; i < total; ++i) {
         if (g_gameData.classAt(i) == saved) {
             g_activeClassIdx = i;
@@ -129,37 +142,39 @@ void scheduleClassSave() {
 }
 
 void serviceDeferredConfigSave(uint32_t now) {
-    if (!g_configSavePending || (now - g_configSaveRequestMs < kConfigSaveDebounceMs)) {
-        return;
-    }
-    if (g_audioReady && g_audio.isPlaying()) {
-        return;
-    }
+    if (!g_configSavePending || (now - g_configSaveRequestMs < kConfigSaveDebounceMs)) return;
+    if (g_audioReady && g_audio.isPlaying()) return;
 
     g_configSavePending = false;
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    if (cls == nullptr) {
-        return;
-    }
-    if (g_config.setStarterClass(cls->id) && g_config.save(g_storage)) {
+    if (cls != nullptr && g_config.setStarterClass(cls->id) && g_config.save(g_storage)) {
         Serial.printf("[CFG] Persisted starter_class=%s to /config.ini\n", cls->id);
     }
 }
 
+void refreshDungeonHud() {
+    if (!g_displayReady) return;
+    char badge[40];
+    std::snprintf(badge, sizeof(badge), "CELLAR F%u-R%u  |  TORCH R%u",
+                  static_cast<unsigned>(g_room.floorNum),
+                  static_cast<unsigned>(g_room.roomNum),
+                  static_cast<unsigned>(g_room.torchRadius));
+    g_ui.setDungeonRoomBadge(badge);
+
+    const bool nearAle = isHeroNearAleStop();
+    g_ui.setDungeonAction(nearAle ? "ALE STOP" : "END TURN", nearAle);
+}
+
 void refreshIsoHighlights() {
     sunkpint::IsoRenderer::clearHighlights(g_room);
-    if (g_room.entityCount == 0U || !g_room.entities[0].alive) {
-        return;
-    }
+    if (g_room.entityCount == 0U || !g_room.entities[0].alive) return;
 
     const uint8_t hCol = g_room.entities[0].col;
     const uint8_t hRow = g_room.entities[0].row;
 
     for (uint8_t r = 0; r < sunkpint::kIsoRows; ++r) {
         for (uint8_t c = 0; c < sunkpint::kIsoCols; ++c) {
-            if (g_room.vis[r][c] == sunkpint::IsoVisibility::kUnseen) {
-                continue;
-            }
+            if (g_room.vis[r][c] == sunkpint::IsoVisibility::kUnseen) continue;
             const int32_t dist = std::abs(static_cast<int32_t>(c) - static_cast<int32_t>(hCol)) +
                                  std::abs(static_cast<int32_t>(r) - static_cast<int32_t>(hRow));
             const int8_t entIdx = sunkpint::IsoRenderer::findEntityAt(g_room, c, r);
@@ -173,7 +188,8 @@ void refreshIsoHighlights() {
                     g_room.highlights[r][c] = sunkpint::IsoHighlight::kHazard;
                 } else if (isTileWalkable(t) ||
                            t == sunkpint::IsoTileType::kDoorClosed ||
-                           t == sunkpint::IsoTileType::kChestClosed) {
+                           t == sunkpint::IsoTileType::kChestClosed ||
+                           t == sunkpint::IsoTileType::kAleStop) {
                     g_room.highlights[r][c] = sunkpint::IsoHighlight::kMove;
                 }
             }
@@ -198,6 +214,7 @@ void initDungeonRoom() {
     g_room.torchRadius = g_torchRadius;
     sunkpint::IsoRenderer::updateFogOfWar(g_room, g_room.entities[0].col, g_room.entities[0].row);
     refreshIsoHighlights();
+    refreshDungeonHud();
 
     if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) {
         g_iso.render(g_room);
@@ -205,9 +222,7 @@ void initDungeonRoom() {
 }
 
 void refreshTopBar() {
-    if (!g_displayReady) {
-        return;
-    }
+    if (!g_displayReady) return;
     const sunkpint::AppConfigData& cfg = g_config.data();
     const sunkpint::ClassDef* cls      = g_gameData.classAt(g_activeClassIdx);
     const bool hasHero                 = (g_room.entityCount > 0U);
@@ -246,9 +261,7 @@ void setDungeonAp(uint8_t newAp) {
 
 void syncActiveClassToUi() {
     const uint8_t total = g_gameData.classCount();
-    if (total == 0U || g_activeClassIdx >= total) {
-        g_activeClassIdx = 0U;
-    }
+    if (total == 0U || g_activeClassIdx >= total) g_activeClassIdx = 0U;
 
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     g_gameData.getStarterDeck(g_activeClassIdx, g_activeHand);
@@ -264,9 +277,7 @@ void syncActiveClassToUi() {
 }
 
 void refreshDiagnosticsPanel() {
-    if (!g_displayReady) {
-        return;
-    }
+    if (!g_displayReady) return;
     g_diag.nodeId       = g_nodeId;
     g_diag.fsMounted    = g_fsMounted;
     g_diag.fsUsedKb     = g_fsMounted ? static_cast<uint32_t>(g_storage.usedBytes() / 1024ULL) : 0U;
@@ -285,36 +296,28 @@ void refreshDiagnosticsPanel() {
 }
 
 void refreshClockHud() {
-    if (!g_displayReady) {
-        return;
-    }
+    if (!g_displayReady) return;
     if (!g_rtc.isPresent()) {
         g_diag.rtcLowBatt = false;
         g_ui.updateClockText("NO RTC", true);
         return;
     }
-
     sunkpint::RtcDateTime now{};
     if (!g_rtc.read(now)) {
         g_ui.updateClockText("RTC ERR", true);
         return;
     }
-
     g_diag.rtcLowBatt = now.voltageLow;
     char clockBuf[16];
     std::snprintf(clockBuf, sizeof(clockBuf), "%02u:%02u:%02u%s",
-                  static_cast<unsigned>(now.hour),
-                  static_cast<unsigned>(now.minute),
-                  static_cast<unsigned>(now.second),
-                  now.voltageLow ? "!" : "");
+                  static_cast<unsigned>(now.hour), static_cast<unsigned>(now.minute),
+                  static_cast<unsigned>(now.second), now.voltageLow ? "!" : "");
     g_ui.updateClockText(clockBuf, now.voltageLow);
 }
 
 void reloadAllFromFs(bool forceReseed) {
     g_configSavePending = false;
-    if (g_audioReady) {
-        g_audio.stop();
-    }
+    if (g_audioReady) g_audio.stop();
     g_storage.end();
     g_fsMounted  = g_storage.begin();
     g_cfgLoaded  = g_config.load(g_storage);
@@ -334,23 +337,26 @@ void logActiveDeck() {
         return;
     }
     Serial.printf("[DECK] %s (%s) — HP %u | AP %u/%u | %uG | d20 %+d\n",
-                  cls->name, cls->title,
-                  static_cast<unsigned>(cls->baseHp),
-                  static_cast<unsigned>(g_currentAp),
-                  static_cast<unsigned>(cls->baseAp),
-                  static_cast<unsigned>(cls->startGold),
-                  static_cast<int>(cls->d20Bonus));
-
+                  cls->name, cls->title, static_cast<unsigned>(cls->baseHp),
+                  static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cls->baseAp),
+                  static_cast<unsigned>(cls->startGold), static_cast<int>(cls->d20Bonus));
     for (uint8_t i = 0; i < sunkpint::kStarterDeckSize; ++i) {
         const sunkpint::CardDef* c = g_activeHand[i];
         if (c != nullptr) {
             Serial.printf("  [%u] %s (%u AP | Pow %u | Rng %u): %s\n",
-                          static_cast<unsigned>(i + 1U), c->name,
-                          static_cast<unsigned>(c->apCost),
-                          static_cast<unsigned>(c->power),
-                          static_cast<unsigned>(c->range),
-                          c->shortEffect);
+                          static_cast<unsigned>(i + 1U), c->name, static_cast<unsigned>(c->apCost),
+                          static_cast<unsigned>(c->power), static_cast<unsigned>(c->range), c->shortEffect);
         }
+    }
+}
+
+void applyShellModeHooks(sunkpint::ShellMode mode) {
+    const bool inDungeon = (mode == sunkpint::ShellMode::kDungeon);
+    setDungeonAp(maxApForActiveClass());
+    refreshDungeonHud();
+    if (g_isoReady) {
+        g_iso.setVisible(inDungeon);
+        if (inDungeon) g_iso.render(g_room);
     }
 }
 
@@ -360,7 +366,7 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
     g_room.selectedRow = static_cast<int8_t>(row);
 
     const sunkpint::IsoVisibility vis = g_room.vis[row][col];
-    char body[144];
+    char body[128];
 
     if (vis == sunkpint::IsoVisibility::kUnseen) {
         g_ui.setInspectorText("DARKNESS", "Unexplored cellar gloom.\nMove closer with your torch.");
@@ -372,14 +378,14 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
         const int8_t entIdx = sunkpint::IsoRenderer::findEntityAt(g_room, col, row);
 
         if (entIdx == 0) {
-            std::snprintf(body, sizeof(body), "Tile (%u,%u) | Torch R=%u\nTap an adjacent green tile to step.",
+            std::snprintf(body, sizeof(body), "Tile (%u,%u) | Torch R=%u\nTap green tiles to step.",
                           static_cast<unsigned>(col), static_cast<unsigned>(row),
                           static_cast<unsigned>(g_room.torchRadius));
             g_ui.setInspectorText(hero.name, body);
             if (g_audioReady) g_audio.playTone(560, 30);
         } else if (entIdx > 0 && vis == sunkpint::IsoVisibility::kLit) {
             const sunkpint::IsoEntity& foe = g_room.entities[entIdx];
-            std::snprintf(body, sizeof(body), "%s | HP %u/%u\nRange: %ld tile(s).\nArm a card below to prepare attack.",
+            std::snprintf(body, sizeof(body), "%s | HP %u/%u | Rng %ld\nArm a card below to strike.",
                           (foe.kind == sunkpint::IsoEntityKind::kBoss) ? "BOSS" : "MONSTER",
                           static_cast<unsigned>(foe.hp), static_cast<unsigned>(foe.maxHp),
                           static_cast<long>(dist));
@@ -387,34 +393,42 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
             if (g_audioReady) g_audio.playTone(480, 35);
         } else if (dist == 1) {
             sunkpint::IsoTileType& tile = g_room.tiles[row][col];
-            if (tile == sunkpint::IsoTileType::kChestClosed) {
+            if (tile == sunkpint::IsoTileType::kAleStop) {
+                g_ui.setInspectorText("ALE STOP SHRINE", "Warm tavern keg found!\nTap ALE STOP to cash out.");
+                g_iso.showPopup(col, row, "ALE STOP!", sunkpint::UiColors::kGold);
+                if (g_audioReady) g_audio.playTone(740, 55);
+            } else if (tile == sunkpint::IsoTileType::kChestClosed) {
                 tile = sunkpint::IsoTileType::kChestOpen;
                 g_bonusGold += 15U;
                 refreshTopBar();
                 g_ui.setInspectorText("LOOT CHEST", "Pried open the brass chest!\nPocketed +15 unbanked gold.");
+                g_iso.showPopup(col, row, "+15G!", sunkpint::UiColors::kGold);
                 if (g_audioReady) g_audio.playTone(880, 60);
             } else if (tile == sunkpint::IsoTileType::kDoorClosed) {
                 tile = sunkpint::IsoTileType::kDoorOpen;
-                g_ui.setInspectorText("DOOR BREACHED", "Heavy cellar door swings open!\nReady for Goal 3.2 room breach.");
+                g_ui.setInspectorText("DOOR BREACHED", "Heavy cellar door swings open!\nReady for Goal 3.2 breach.");
+                g_iso.showPopup(col, row, "BREACH!", sunkpint::UiColors::kGold);
                 if (g_audioReady) g_audio.playTone(420, 55);
             } else if (isTileWalkable(tile)) {
                 hero.col = col;
                 hero.row = row;
                 sunkpint::IsoRenderer::updateFogOfWar(g_room, hero.col, hero.row);
                 if (tile == sunkpint::IsoTileType::kTrap) {
-                    if (hero.hp > 2U) hero.hp -= 2U;
-                    else hero.hp = 1U;
+                    hero.hp = (hero.hp > 2U) ? static_cast<uint16_t>(hero.hp - 2U) : 1U;
                     refreshTopBar();
-                    g_ui.setInspectorText("SPIKE TRAP!", "Stepped on cellar spikes (-2 HP).\nWatch for violet hazard tiles!");
+                    g_ui.setInspectorText("SPIKE TRAP!", "Stepped on cellar spikes (-2 HP).\nWatch for violet tiles!");
+                    g_iso.showPopup(col, row, "-2 HP!", sunkpint::UiColors::kCrimson);
+                    g_iso.triggerShake();
                     if (g_audioReady) g_audio.playTone(220, 70);
                 } else if (tile == sunkpint::IsoTileType::kWetFloor) {
                     g_ui.setInspectorText("ALE SPILL", "Boots splash through stale IPA.\nSlick ground ahead!");
+                    g_iso.showPopup(col, row, "SLICK!", sunkpint::UiColors::kArcane);
                     if (g_audioReady) g_audio.playTone(380, 40);
                 } else {
-                    std::snprintf(body, sizeof(body), "Moved to (%u,%u).\n%s.",
+                    std::snprintf(body, sizeof(body), "Stepped to (%u,%u).\n%s.",
                                   static_cast<unsigned>(col), static_cast<unsigned>(row),
                                   sunkpint::IsoRenderer::tileTypeName(tile));
-                    g_ui.setInspectorText("STEPPED", body);
+                    g_ui.setInspectorText("MOVED", body);
                     if (g_audioReady) g_audio.playTone(540, 30);
                 }
             } else {
@@ -424,7 +438,7 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
                 if (g_audioReady) g_audio.playTone(240, 35);
             }
         } else {
-            std::snprintf(body, sizeof(body), "Tile (%u,%u) | Dist %ld\n%s.\nTap an adjacent tile to move.",
+            std::snprintf(body, sizeof(body), "Tile (%u,%u) | Dist %ld\n%s.",
                           static_cast<unsigned>(col), static_cast<unsigned>(row),
                           static_cast<long>(dist),
                           sunkpint::IsoRenderer::tileTypeName(g_room.tiles[row][col]));
@@ -434,49 +448,51 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
     }
 
     refreshIsoHighlights();
-    if (g_isoReady) {
-        g_iso.render(g_room);
-    }
+    refreshDungeonHud();
+    if (g_isoReady) g_iso.render(g_room);
     refreshDiagnosticsPanel();
     Serial.printf("[ISO] Tap tile (%u,%u) vis=%u\n",
-                  static_cast<unsigned>(col), static_cast<unsigned>(row),
-                  static_cast<unsigned>(vis));
+                  static_cast<unsigned>(col), static_cast<unsigned>(row), static_cast<unsigned>(vis));
 }
 
-void applyShellModeHooks(sunkpint::ShellMode mode) {
-    const bool inDungeon = (mode == sunkpint::ShellMode::kDungeon);
-    setDungeonAp(maxApForActiveClass());
-    if (g_isoReady) {
-        g_iso.setVisible(inDungeon);
-        if (inDungeon) {
-            g_iso.render(g_room);
+void onShellDungeonAction() {
+    ++g_tapCount;
+    if (isHeroNearAleStop()) {
+        g_ui.setMode(sunkpint::ShellMode::kTavern);
+        applyShellModeHooks(sunkpint::ShellMode::kTavern);
+        g_ui.setInspectorText("ALE STOP", "Returned to The Rusty Tankard\nwith your unbanked loot!");
+        if (g_audioReady) g_audio.playTestChime();
+        Serial.println("[ISO] Used Ale Stop shrine -> returned to TAVERN.");
+    } else {
+        setDungeonAp(maxApForActiveClass());
+        if (g_isoReady && g_room.entityCount > 0U) {
+            g_iso.showPopup(g_room.entities[0].col, g_room.entities[0].row,
+                            "NEW TURN", sunkpint::UiColors::kEmerald);
         }
+        g_ui.setInspectorText("NEW TURN", "AP refilled to full.\nPlan your next move.");
+        if (g_audioReady) g_audio.playTone(640, 50);
+        Serial.printf("[CARD] End turn -> AP refilled to %u/%u\n",
+                      static_cast<unsigned>(g_currentAp), static_cast<unsigned>(maxApForActiveClass()));
     }
+    refreshDiagnosticsPanel();
 }
 
 void onShellModeChanged(sunkpint::ShellMode newMode) {
     ++g_tapCount;
     applyShellModeHooks(newMode);
-    if (g_audioReady) {
-        g_audio.playTone(newMode == sunkpint::ShellMode::kDungeon ? 440 : 587, 55);
-    }
+    if (g_audioReady) g_audio.playTone(newMode == sunkpint::ShellMode::kDungeon ? 440 : 587, 55);
     Serial.printf("[UI] Mode switched to %s (AP %u/%u)\n",
                   newMode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN",
-                  static_cast<unsigned>(g_currentAp),
-                  static_cast<unsigned>(maxApForActiveClass()));
+                  static_cast<unsigned>(g_currentAp), static_cast<unsigned>(maxApForActiveClass()));
     refreshDiagnosticsPanel();
 }
 
 void onShellCycleClass() {
     ++g_tapCount;
     const uint8_t total = g_gameData.classCount();
-    if (total == 0U) {
-        return;
-    }
+    if (total == 0U) return;
     g_activeClassIdx = static_cast<uint8_t>((g_activeClassIdx + 1U) % total);
-    if (g_audioReady) {
-        g_audio.playTone(620, 40);
-    }
+    if (g_audioReady) g_audio.playTone(620, 40);
     syncActiveClassToUi();
     scheduleClassSave();
     logActiveDeck();
@@ -485,80 +501,58 @@ void onShellCycleClass() {
 
 void onShellDockTapped(sunkpint::ShellMode mode, uint8_t slotIdx) {
     ++g_tapCount;
-    if (g_audioReady) {
-        g_audio.playTone(static_cast<uint16_t>(520U + slotIdx * 70U), 35);
-    }
+    if (g_audioReady) g_audio.playTone(static_cast<uint16_t>(520U + slotIdx * 70U), 35);
     Serial.printf("[UI] %s dock slot %u tapped (total taps=%lu)\n",
                   mode == sunkpint::ShellMode::kDungeon ? "DUNGEON" : "TAVERN",
-                  static_cast<unsigned>(slotIdx + 1U),
-                  static_cast<unsigned long>(g_tapCount));
+                  static_cast<unsigned>(slotIdx + 1U), static_cast<unsigned long>(g_tapCount));
     refreshDiagnosticsPanel();
 }
 
 void onShellCardPlayed(uint8_t slotIdx) {
     ++g_tapCount;
-    if (slotIdx >= sunkpint::kStarterDeckSize) {
-        return;
-    }
+    if (slotIdx >= sunkpint::kStarterDeckSize) return;
     const sunkpint::CardDef* card = g_activeHand[slotIdx];
-    if (card == nullptr || card->kind == sunkpint::CardKind::kCurse || g_currentAp < card->apCost) {
-        return;
-    }
+    if (card == nullptr || card->kind == sunkpint::CardKind::kCurse || g_currentAp < card->apCost) return;
 
     setDungeonAp(static_cast<uint8_t>(g_currentAp - card->apCost));
     g_ui.animateCardPlay(slotIdx, true);
+    if (g_isoReady && g_room.entityCount > 0U) {
+        g_iso.showPopup(g_room.entities[0].col, g_room.entities[0].row,
+                        card->shortEffect, sunkpint::UiColors::kGold);
+    }
 
     char msg[128];
-    std::snprintf(msg, sizeof(msg), "Played %s (-%u AP).\nRemaining AP: %u/%u.\n%s",
+    std::snprintf(msg, sizeof(msg), "Played %s (-%u AP).\nAP %u/%u | %s",
                   card->name, static_cast<unsigned>(card->apCost),
                   static_cast<unsigned>(g_currentAp), static_cast<unsigned>(maxApForActiveClass()),
-                  (g_currentAp == 0U) ? "Out of AP! Return to Tavern or run AP CLI." : card->shortEffect);
+                  (g_currentAp == 0U) ? "Tap END TURN to refill." : card->shortEffect);
     g_ui.setInspectorText("CARD CAST", msg);
 
-    if (g_audioReady) {
-        g_audio.playTone(760, 65);
-    }
-    Serial.printf("[CARD] PLAY slot %u: %s (-%u AP -> %u/%u)\n",
-                  static_cast<unsigned>(slotIdx + 1U), card->name,
-                  static_cast<unsigned>(card->apCost),
-                  static_cast<unsigned>(g_currentAp),
-                  static_cast<unsigned>(maxApForActiveClass()));
+    if (g_audioReady) g_audio.playTone(760, 65);
     refreshDiagnosticsPanel();
 }
 
 void onShellCardDiscarded(uint8_t slotIdx) {
     ++g_tapCount;
-    if (slotIdx >= sunkpint::kStarterDeckSize) {
-        return;
-    }
+    if (slotIdx >= sunkpint::kStarterDeckSize) return;
     const sunkpint::CardDef* card = g_activeHand[slotIdx];
     g_ui.animateCardDiscard(slotIdx, true);
 
     char msg[96];
     std::snprintf(msg, sizeof(msg), "Discarded %s.\nRedrawing slot %u...",
-                  (card != nullptr) ? card->name : "card",
-                  static_cast<unsigned>(slotIdx + 1U));
+                  (card != nullptr) ? card->name : "card", static_cast<unsigned>(slotIdx + 1U));
     g_ui.setInspectorText("DISCARDED", msg);
 
-    if (g_audioReady) {
-        g_audio.playTone(300, 60);
-    }
-    Serial.printf("[CARD] DISCARD slot %u: %s\n",
-                  static_cast<unsigned>(slotIdx + 1U),
-                  (card != nullptr) ? card->name : "<empty>");
+    if (g_audioReady) g_audio.playTone(300, 60);
     refreshDiagnosticsPanel();
 }
 
 void onShellMuteToggled() {
     ++g_tapCount;
-    if (!g_audioReady) {
-        return;
-    }
+    if (!g_audioReady) return;
     const bool nextMuted = !g_audio.isMuted();
     g_audio.setMuted(nextMuted);
-    if (!nextMuted) {
-        g_audio.playTone(660, 45);
-    }
+    if (!nextMuted) g_audio.playTone(660, 45);
     refreshTopBar();
     refreshDiagnosticsPanel();
     Serial.printf("[AUDIO] Mute=%s\n", nextMuted ? "ON" : "OFF");
@@ -566,16 +560,13 @@ void onShellMuteToggled() {
 
 void onShellTestAudio() {
     ++g_tapCount;
-    if (g_audioReady) {
-        g_audio.playTestChime();
-        Serial.println("[AUDIO] Queued test chime from Diagnostics.");
-    }
+    if (g_audioReady) g_audio.playTestChime();
     refreshDiagnosticsPanel();
 }
 
 void onShellReloadFs() {
     ++g_tapCount;
-    Serial.println("[FS] Reloading LittleFS, /config.ini & /game_data from Diagnostics...");
+    Serial.println("[FS] Reloading LittleFS, /config.ini & /game_data...");
     reloadAllFromFs(false);
 }
 
@@ -584,7 +575,6 @@ void updateHeartbeatAndTelemetry() {
     hb.role = static_cast<uint8_t>(MeshProto::NodeRole::CROWPANEL_HMI);
     std::snprintf(hb.shortName, MeshProto::SHORT_NAME_LEN, "%s", "CTRL");
     hb.uptimeSec   = millis() / 1000;
-    hb.batteryMv   = 0;
     hb.radioTempC  = static_cast<int8_t>(temperatureRead());
     hb.freeHeapKb  = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
     hb.freePsramKb = static_cast<uint16_t>(ESP.getFreePsram() / 1024);
@@ -593,7 +583,6 @@ void updateHeartbeatAndTelemetry() {
     const size_t wireLen = MeshProto::packFrame(
         frame, MeshProto::MsgType::HEARTBEAT, g_nodeId, 0xFFFFFFFF, g_seqNum++, hb
     );
-
     MeshProto::Frame verified{};
     const uint8_t* rawWire = reinterpret_cast<const uint8_t*>(&frame.header);
     const bool ok = (wireLen > 0) && MeshProto::validateRawFrame(rawWire, wireLen, verified);
@@ -604,112 +593,63 @@ void updateHeartbeatAndTelemetry() {
     g_diag.freeHeapKb  = hb.freeHeapKb;
     g_diag.freePsramKb = hb.freePsramKb;
 
-    if (g_ui.isDiagnosticsOpen()) {
-        refreshDiagnosticsPanel();
-    }
-
-    Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Seq=%u | WireLen=%u | CRC_OK=%d | PSRAM=%uKB\n",
-                  static_cast<unsigned long>(g_nodeId),
-                  verified.header.seqNum,
-                  static_cast<unsigned int>(wireLen),
-                  ok ? 1 : 0,
-                  hb.freePsramKb);
+    if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
+    Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Seq=%u | CRC_OK=%d | PSRAM=%uKB\n",
+                  static_cast<unsigned long>(g_nodeId), verified.header.seqNum,
+                  ok ? 1 : 0, hb.freePsramKb);
 }
 
 bool startsWithIgnoreCase(const char* str, const char* prefix) {
     while (*prefix != '\0') {
-        if (*str == '\0' ||
-            std::tolower(static_cast<unsigned char>(*str)) !=
-            std::tolower(static_cast<unsigned char>(*prefix))) {
-            return false;
-        }
-        ++str;
-        ++prefix;
+        if (*str == '\0' || std::tolower(static_cast<unsigned char>(*str)) !=
+                            std::tolower(static_cast<unsigned char>(*prefix))) return false;
+        ++str; ++prefix;
     }
     return true;
 }
 
 const char* skipSpaces(const char* p) {
-    while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) {
-        ++p;
-    }
+    while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) ++p;
     return p;
 }
 
 void handleSerialCommand(char* line) {
-    while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) {
-        ++line;
-    }
+    while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
-    while (len > 0 && std::isspace(static_cast<unsigned char>(line[len - 1]))) {
-        line[--len] = '\0';
-    }
-    if (len == 0) {
-        return;
-    }
+    while (len > 0 && std::isspace(static_cast<unsigned char>(line[len - 1]))) line[--len] = '\0';
+    if (len == 0) return;
 
-    if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') {
-        sunkpint::RtcClock::logI2cBusScan();
-        return;
-    }
-    if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0') {
-        g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen());
-        refreshDiagnosticsPanel();
-        return;
-    }
-    if (startsWithIgnoreCase(line, "DECK") && line[4] == '\0') {
-        logActiveDeck();
-        return;
-    }
-    if (startsWithIgnoreCase(line, "ROOM") && line[4] == '\0') {
-        g_bonusGold = 0U;
-        initDungeonRoom();
-        refreshTopBar();
-        Serial.println("[ISO] Reset cellar demo room.");
-        return;
-    }
-    if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0') {
-        Serial.println("[DATA] Force-reseeding /game_data/*.json from built-in defaults...");
-        reloadAllFromFs(true);
-        return;
-    }
+    if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
+    if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
+    if (startsWithIgnoreCase(line, "DECK") && line[4] == '\0')    { logActiveDeck(); return; }
+    if (startsWithIgnoreCase(line, "ROOM") && line[4] == '\0')    { g_bonusGold = 0U; initDungeonRoom(); refreshTopBar(); Serial.println("[ISO] Room reset."); return; }
+    if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0')  { reloadAllFromFs(true); return; }
+    if (startsWithIgnoreCase(line, "MUTE") && line[4] == '\0')    { onShellMuteToggled(); return; }
+    if (startsWithIgnoreCase(line, "STOP") && line[4] == '\0')    { g_audio.stop(); return; }
+
     if (startsWithIgnoreCase(line, "FOG") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
         const char* arg = skipSpaces(line + 3);
-        if (*arg == '\0') {
-            Serial.printf("[ISO] Torch radius=%u\n", static_cast<unsigned>(g_torchRadius));
-        } else {
-            char* endPtr = nullptr;
-            const unsigned long r = std::strtoul(arg, &endPtr, 10);
-            if (endPtr != arg && *endPtr == '\0' && r >= 1UL && r <= 5UL) {
-                g_torchRadius      = static_cast<uint8_t>(r);
-                g_room.torchRadius = g_torchRadius;
-                sunkpint::IsoRenderer::updateFogOfWar(g_room, g_room.entities[0].col, g_room.entities[0].row);
-                refreshIsoHighlights();
-                if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) {
-                    g_iso.render(g_room);
-                }
-                Serial.printf("[ISO] Torch radius set to %u\n", static_cast<unsigned>(g_torchRadius));
-            } else {
-                Serial.println("[ISO] Usage: FOG [1-5]");
-            }
+        char* endPtr = nullptr;
+        const unsigned long r = (*arg != '\0') ? std::strtoul(arg, &endPtr, 10) : 0UL;
+        if (*arg != '\0' && endPtr != arg && *endPtr == '\0' && r >= 1UL && r <= 5UL) {
+            g_torchRadius = static_cast<uint8_t>(r);
+            g_room.torchRadius = g_torchRadius;
+            sunkpint::IsoRenderer::updateFogOfWar(g_room, g_room.entities[0].col, g_room.entities[0].row);
+            refreshIsoHighlights();
+            refreshDungeonHud();
+            if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
         }
+        Serial.printf("[ISO] Torch radius=%u\n", static_cast<unsigned>(g_torchRadius));
         return;
     }
     if (startsWithIgnoreCase(line, "AP") && (line[2] == '\0' || std::isspace(static_cast<unsigned char>(line[2])))) {
         const char* arg = skipSpaces(line + 2);
         const uint8_t cap = maxApForActiveClass();
-        if (*arg == '\0') {
-            setDungeonAp(cap);
-            Serial.printf("[CARD] AP refilled to %u/%u\n", static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cap));
-        } else {
-            char* endPtr = nullptr;
-            const unsigned long val = std::strtoul(arg, &endPtr, 10);
-            if (endPtr != arg && *endPtr == '\0' && val <= cap) {
-                setDungeonAp(static_cast<uint8_t>(val));
-                Serial.printf("[CARD] AP set to %u/%u\n", static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cap));
-            } else {
-                Serial.printf("[CARD] Usage: AP [0-%u]\n", static_cast<unsigned>(cap));
-            }
+        char* endPtr = nullptr;
+        const unsigned long val = (*arg != '\0') ? std::strtoul(arg, &endPtr, 10) : cap;
+        if (*arg == '\0' || (endPtr != arg && *endPtr == '\0' && val <= cap)) {
+            setDungeonAp(static_cast<uint8_t>(val));
+            Serial.printf("[CARD] AP=%u/%u\n", static_cast<unsigned>(g_currentAp), static_cast<unsigned>(cap));
         }
         return;
     }
@@ -719,11 +659,8 @@ void handleSerialCommand(char* line) {
         if (*arg == '\0') {
             for (uint8_t i = 0; i < total; ++i) {
                 const sunkpint::ClassDef* c = g_gameData.classAt(i);
-                Serial.printf(" %c [%u] %s — %s (HP %u, AP %u, %uG)\n",
-                              (i == g_activeClassIdx) ? '*' : ' ',
-                              static_cast<unsigned>(i + 1U), c->name, c->title,
-                              static_cast<unsigned>(c->baseHp), static_cast<unsigned>(c->baseAp),
-                              static_cast<unsigned>(c->startGold));
+                Serial.printf(" %c [%u] %s\n", (i == g_activeClassIdx) ? '*' : ' ',
+                              static_cast<unsigned>(i + 1U), c->name);
             }
         } else {
             char* endPtr = nullptr;
@@ -733,8 +670,6 @@ void handleSerialCommand(char* line) {
                 syncActiveClassToUi();
                 scheduleClassSave();
                 logActiveDeck();
-            } else {
-                Serial.printf("[DATA] Usage: CLASS [1-%u]\n", static_cast<unsigned>(total));
             }
         }
         return;
@@ -742,100 +677,50 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "MODE") && std::isspace(static_cast<unsigned char>(line[4]))) {
         const char* arg = skipSpaces(line + 4);
         if (startsWithIgnoreCase(arg, "dungeon") && arg[7] == '\0') {
-            g_ui.setMode(sunkpint::ShellMode::kDungeon);
-            applyShellModeHooks(sunkpint::ShellMode::kDungeon);
-            Serial.println("[UI] Mode set to DUNGEON.");
+            g_ui.setMode(sunkpint::ShellMode::kDungeon); applyShellModeHooks(sunkpint::ShellMode::kDungeon);
         } else if (startsWithIgnoreCase(arg, "tavern") && arg[6] == '\0') {
-            g_ui.setMode(sunkpint::ShellMode::kTavern);
-            applyShellModeHooks(sunkpint::ShellMode::kTavern);
-            Serial.println("[UI] Mode set to TAVERN.");
-        } else {
-            Serial.println("[UI] Usage: MODE tavern | MODE dungeon");
+            g_ui.setMode(sunkpint::ShellMode::kTavern); applyShellModeHooks(sunkpint::ShellMode::kTavern);
         }
         return;
     }
     if (startsWithIgnoreCase(line, "BEEP") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
         const char* arg = skipSpaces(line + 4);
-        if (*arg == '\0') {
-            g_audio.playTestChime();
-            Serial.println("[AUDIO] Queued test chime.");
-        } else {
-            unsigned int freq = 0, dur = 0;
-            if (std::sscanf(arg, "%u %u", &freq, &dur) == 2 && freq >= 50 && freq <= 8000 && dur > 0 && dur <= 5000) {
-                g_audio.playTone(static_cast<uint16_t>(freq), static_cast<uint16_t>(dur));
-                Serial.printf("[AUDIO] Queued tone %u Hz for %u ms.\n", freq, dur);
-            } else {
-                Serial.println("[AUDIO] Usage: BEEP  OR  BEEP <freqHz 50-8000> <durationMs 1-5000>");
-            }
+        unsigned int freq = 0, dur = 0;
+        if (*arg == '\0') g_audio.playTestChime();
+        else if (std::sscanf(arg, "%u %u", &freq, &dur) == 2 && freq >= 50 && freq <= 8000 && dur > 0 && dur <= 5000) {
+            g_audio.playTone(static_cast<uint16_t>(freq), static_cast<uint16_t>(dur));
         }
         return;
     }
     if (startsWithIgnoreCase(line, "VOL") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
         const char* arg = skipSpaces(line + 3);
-        if (*arg == '\0') {
-            Serial.printf("[AUDIO] Volume=%u%%, Muted=%s\n",
-                          static_cast<unsigned>(g_audio.volume()), g_audio.isMuted() ? "yes" : "no");
-        } else {
-            char* endPtr = nullptr;
-            const unsigned long val = std::strtoul(arg, &endPtr, 10);
-            if (endPtr != arg && *endPtr == '\0' && val <= 100UL) {
-                g_audio.setVolume(static_cast<uint8_t>(val));
-                refreshDiagnosticsPanel();
-                Serial.printf("[AUDIO] Volume set to %lu%%\n", val);
-            } else {
-                Serial.println("[AUDIO] Usage: VOL <0-100>");
-            }
+        char* endPtr = nullptr;
+        const unsigned long val = (*arg != '\0') ? std::strtoul(arg, &endPtr, 10) : g_audio.volume();
+        if (*arg != '\0' && endPtr != arg && *endPtr == '\0' && val <= 100UL) {
+            g_audio.setVolume(static_cast<uint8_t>(val));
+            refreshDiagnosticsPanel();
         }
-        return;
-    }
-    if (startsWithIgnoreCase(line, "MUTE") && line[4] == '\0') {
-        onShellMuteToggled();
-        return;
-    }
-    if (startsWithIgnoreCase(line, "STOP") && line[4] == '\0') {
-        g_audio.stop();
-        Serial.println("[AUDIO] Playback stopped.");
+        Serial.printf("[AUDIO] Vol=%u%%\n", static_cast<unsigned>(g_audio.volume()));
         return;
     }
     if (startsWithIgnoreCase(line, "PLAY") && std::isspace(static_cast<unsigned char>(line[4]))) {
         const char* path = skipSpaces(line + 4);
-        if (path[0] == '/') {
-            Serial.printf("[AUDIO] %s WAV: %s\n", g_audio.playWav(path) ? "Queued" : "Failed to queue", path);
-        } else {
-            Serial.println("[AUDIO] Usage: PLAY /audio/sfx/example.wav");
-        }
+        if (path[0] == '/') g_audio.playWav(path);
         return;
     }
     if (startsWithIgnoreCase(line, "TIME") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
         const char* arg = skipSpaces(line + 4);
-        if (*arg == '\0') {
-            sunkpint::RtcDateTime now{};
-            if (g_rtc.read(now)) {
-                char iso[24];
-                sunkpint::RtcClock::formatIso(now, iso, sizeof(iso));
-                Serial.printf("[RTC] Current time: %s (VL=%d)\n", iso, now.voltageLow ? 1 : 0);
-            } else {
-                Serial.println("[RTC] Unable to read RTC.");
-            }
-            return;
-        }
-        sunkpint::RtcDateTime target{};
-        if (!sunkpint::RtcClock::parseIsoDateTime(arg, target)) {
-            Serial.println("[RTC] Usage: TIME YYYY-MM-DD HH:MM:SS");
-            return;
-        }
-        if (g_rtc.write(target)) {
-            char iso[24];
-            sunkpint::RtcClock::formatIso(target, iso, sizeof(iso));
-            Serial.printf("[RTC] Updated RTC to %s\n", iso);
+        sunkpint::RtcDateTime dt{};
+        if (*arg == '\0' && g_rtc.read(dt)) {
+            char iso[24]; sunkpint::RtcClock::formatIso(dt, iso, sizeof(iso));
+            Serial.printf("[RTC] %s (VL=%d)\n", iso, dt.voltageLow ? 1 : 0);
+        } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) {
             refreshClockHud();
-        } else {
-            Serial.println("[RTC] ERROR: Failed writing time to PCF8563 (0x51).");
         }
         return;
     }
 
-    Serial.println("[CLI] Commands: CLASS [1-8] | DECK | AP [0-6] | FOG [1-5] | ROOM | RESEED | MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
+    Serial.println("[CLI] CLASS | DECK | AP | FOG [1-5] | ROOM | RESEED | MODE tavern|dungeon | DIAG | TIME | I2CSCAN | BEEP | VOL | MUTE | PLAY | STOP");
 }
 
 void pollSerialCli() {
@@ -860,14 +745,9 @@ void setup() {
     delay(1000);
     g_nodeId = readEfuseNodeId();
 
-    Serial.println("=== CrowPanel Advance 5.0: Booting Display, I2C & LVGL ===");
     g_displayReady = DisplayDriver::init();
-
-    Serial.println("=== CrowPanel Advance 5.0: Probing Onboard RTC ===");
     sunkpint::RtcClock::logI2cBusScan();
-    g_rtcReady = g_rtc.begin(true);
-
-    Serial.println("=== CrowPanel Advance 5.0: Mounting LittleFS, Config & GameData ===");
+    g_rtcReady   = g_rtc.begin(true);
     g_fsMounted  = g_storage.begin();
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, false);
@@ -875,7 +755,6 @@ void setup() {
     restoreClassFromConfig();
     applyConfigBrightness();
 
-    Serial.println("=== CrowPanel Advance 5.0: Starting I2S Audio Engine ===");
     g_audioReady = g_audio.begin(&g_storage, DisplayDriver::setAmpEnabled);
     applyConfigAudio();
 
@@ -885,6 +764,7 @@ void setup() {
         cb.onDockSlotTapped = onShellDockTapped;
         cb.onCardPlayed     = onShellCardPlayed;
         cb.onCardDiscarded  = onShellCardDiscarded;
+        cb.onDungeonAction  = onShellDungeonAction;
         cb.onCycleClass     = onShellCycleClass;
         cb.onMuteToggled    = onShellMuteToggled;
         cb.onTestAudio      = onShellTestAudio;
@@ -894,18 +774,13 @@ void setup() {
         syncActiveClassToUi();
         refreshClockHud();
         refreshDiagnosticsPanel();
-    } else {
-        Serial.println("[CrowPanel 5.0] FATAL: DisplayDriver::init() failed.");
     }
 
     updateHeartbeatAndTelemetry();
     Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Data=%d, Audio=%d, Iso=%d)\n",
                   g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0, g_fsMounted ? 1 : 0,
                   g_dataLoaded ? 1 : 0, g_audioReady ? 1 : 0, g_isoReady ? 1 : 0);
-
-    if (g_audioReady) {
-        g_audio.playTestChime();
-    }
+    if (g_audioReady) g_audio.playTestChime();
 }
 
 void loop() {
@@ -920,7 +795,6 @@ void loop() {
         g_lastClockMs = now;
         refreshClockHud();
     }
-
     if (now - g_lastHeartbeatMs >= kHeartbeatIntervalMs) {
         g_lastHeartbeatMs = now;
         updateHeartbeatAndTelemetry();

@@ -11,9 +11,9 @@ constexpr uint8_t    kIsoCols        = 5;
 constexpr uint8_t    kIsoRows        = 4;
 constexpr uint8_t    kIsoMaxEntities = 8;
 
-// Fits cleanly inside UiShell::stageContainer() (536x236 minus 2px iron border on each side)
-constexpr lv_coord_t kIsoCanvasW     = 532;
-constexpr lv_coord_t kIsoCanvasH     = 232;
+// Full-bleed Dungeon stage viewport (800x316 with 4px margin on each side)
+constexpr lv_coord_t kIsoCanvasW     = 792;
+constexpr lv_coord_t kIsoCanvasH     = 308;
 
 enum class IsoTileType : uint8_t {
     kFloor       = 0,
@@ -24,7 +24,8 @@ enum class IsoTileType : uint8_t {
     kChestOpen   = 5,
     kTrap        = 6,
     kWetFloor    = 7,
-    kPit         = 8
+    kPit         = 8,
+    kAleStop     = 9
 };
 
 enum class IsoVisibility : uint8_t {
@@ -64,7 +65,7 @@ struct IsoEntity {
 struct IsoRoomState {
     uint8_t       floorNum    = 1;
     uint8_t       roomNum     = 1;
-    uint8_t       torchRadius = 2;  // Manhattan radius for bright torchlight
+    uint8_t       torchRadius = 2;
     int8_t        selectedCol = -1;
     int8_t        selectedRow = -1;
     uint8_t       entityCount = 0;
@@ -85,7 +86,6 @@ public:
     IsoRenderer(const IsoRenderer&) = delete;
     IsoRenderer& operator=(const IsoRenderer&) = delete;
 
-    // Allocates a 532x232 RGB565 framebuffer in PSRAM and mounts an lv_canvas on parent.
     bool init(lv_obj_t* parent, IsoTileTapCallback onTileTap, void* userData);
     void shutdown();
 
@@ -93,14 +93,13 @@ public:
     void setVisible(bool visible);
     bool isVisible() const;
 
-    // Re-rasterizes the full 2.5D room into the PSRAM canvas and invalidates LVGL.
     void render(const IsoRoomState& room);
+    void showPopup(uint8_t col, uint8_t row, const char* text, uint32_t colorHex);
+    void triggerShake();
 
-    // Coordinate conversion between canvas-local pixels and 5x4 isometric grid cells.
     static bool screenToTile(lv_coord_t localX, lv_coord_t localY, uint8_t& outCol, uint8_t& outRow);
     static void tileToScreen(uint8_t col, uint8_t row, int32_t& outCx, int32_t& outCy);
 
-    // Fog-of-war and starter cellar room helpers.
     static void resetRoom(IsoRoomState& room);
     static void clearHighlights(IsoRoomState& room);
     static void updateFogOfWar(IsoRoomState& room, uint8_t originCol, uint8_t originRow);
@@ -130,8 +129,13 @@ private:
 
     static lv_color_t shadeForVisibility(lv_color_t base, IsoVisibility vis);
     static void onCanvasClicked(lv_event_t* e);
+    static void execShakeX(void* var, int32_t val);
+    static void execPopupY(void* var, int32_t val);
+    static void execPopupOpa(void* var, int32_t val);
+    static void onPopupDone(lv_anim_t* anim);
 
     lv_obj_t*          canvas_;
+    lv_obj_t*          popupLabel_;
     lv_color_t*        canvasBuf_;
     IsoTileTapCallback onTileTap_;
     void*              userData_;

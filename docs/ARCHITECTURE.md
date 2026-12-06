@@ -8,8 +8,8 @@
 - `partitions_sunkpint_16mb.csv` — Custom 16 MB Flash layout: two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB internal LittleFS (`spiffs` subtype).
 - `include/lv_conf.h` — Single global LVGL v8.4 configuration resolved across all libraries via `-Iinclude`.
 - `shared/Protocol.h` — Single source of truth for packed binary structs, message enums, and inline CRC16 helpers.
-- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`.
-- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `main.cpp`.
+- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`, `IsoRenderer.h`.
+- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `IsoRenderer.cpp`, `main.cpp`.
 - `heltec_v4_r8/src/` — `main.cpp` (optional off-grid LoRa / ESP-NOW companion node).
 - `docs/ARCHITECTURE.md` — Static hardware truth, build flags, bus constraints, and game architecture.
 - `docs/STATE.md` — Rolling session checkpoint, active working files, and phased Goal roadmap.
@@ -28,14 +28,17 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - `build_flags`: `-Iinclude`, `-Icrowpanel_5_advance/include`, `-DNODE_ROLE_CROWPANEL=1`, `-DBOARD_HAS_PSRAM`, `-DARDUINO_USB_MODE=1`, `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0 serial), `-DLV_CONF_INCLUDE_SIMPLE`.
   - `lib_deps`: `lvgl/lvgl@^8.4.0`, `lovyan03/LovyanGFX@^1.2.0`, `bblanchon/ArduinoJson@^7.2.0`.
 - **Verified Pinouts & Bus Constraints (`DO NOT CHANGE`):**
-  - **Rear DIP Switch (`DO NOT CHANGE`):** Permanently set to **`0 0` (`mic&spk`)** on all fleet units. On this PCB revision (`0 0 mic&spk`, `0 1 wm`, `1 1 mic&tf card`), `GPIO4`/`GPIO5`/`GPIO6` are physically multiplexed between I2S speaker and microSD; locking `0 0` dedicates those pins to I2S audio while `StorageManager` runs on internal LittleFS with zero SD/I2S bus conflict.
-  - **I2C Bus (`Wire`):** `SDA=GPIO15`, `SCL=GPIO16` — STC8H1K28 backlight/buzzer/amp controller (`0x30`), PCF8563/BM8563 RTC (`0x51`), GT911 touch (`0x5D` with wake pulse on `GPIO1`). All `Wire` traffic runs exclusively on Core 1.
+  - **Rear DIP Switch (`DO NOT CHANGE`):** Permanently set to **`0 0` (`mic&spk`)** on all fleet units. `GPIO4`/`GPIO5`/`GPIO6` are dedicated to I2S audio while `StorageManager` runs on internal LittleFS with zero SD/I2S bus conflict.
+  - **I2C Bus (`Wire`):** `SDA=GPIO15`, `SCL=GPIO16` — STC8H1K28 (`0x30`), PCF8563/BM8563 RTC (`0x51`), GT911 touch (`0x5D` with wake pulse on `GPIO1`). All `Wire` traffic runs exclusively on Core 1.
   - **I2S Speaker Bus:** `DOUT=GPIO4`, `BCLK=GPIO5`, `LRC=GPIO6`, driven by `AudioEngine` on a dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>`. Amp gating via STC8H1K28 (`0x30`: `248` = ON, `249` = OFF with 500 ms idle-off) is executed strictly on Core 1 via `AudioEngine::tick()` -> `DisplayDriver::setAmpEnabled()`.
   - **RGB565 Panel Bus:** `B0..B4 = 21, 47, 48, 45, 38`, `G0..G5 = 9, 10, 11, 12, 13, 14`, `R0..R4 = 7, 17, 18, 3, 46`, `DE=42`, `VSYNC=41`, `HSYNC=40`, `PCLK=39`, `freq_write = 14000000`.
   - **Never** assign touch reset to `GPIO38` (active RGB Blue bit `B4`) or backlight PWM to `GPIO2`.
-  - **PSRAM Allocation:** Allocate LVGL v8.4 double draw buffers (`800x60` x 2), `GameDatabase` (`GameData`) and ArduinoJson v7 parse scratchpads, isometric tile canvases/atlases, world state arrays, and streamed AI voice buffers in PSRAM (`ps_malloc`), never internal SRAM.
-  - **Internal Storage (`LittleFS`) & MSPI Bus Discipline:** Serialized via `StorageManager` FreeRTOS mutex with atomic `.tmp` + `rename` writes to prevent flash corruption. Because QIO Flash and Octal PSRAM share the ESP32-S3 MSPI bus, **never** write to LittleFS synchronously inside an LVGL touch callback—debounce/defer flash writes in `loop()` while audio is idle so sector erases never starve the RGB LCD GDMA FIFO.
-  - **Single-Touch UX & Locked 800x480 Shell (`UiTheme` + `UiShell` + `CardWidget`):** GT911 is single-touch—no dual-thumb virtual joysticks, minimum `>= 56x56` px buttons. Screen zones are locked to `800x44` top status bar (role/seat, vitals, `HH:MM:SS` RTC), `560x316` center stage (`536x236` inner viewport exposed via `UiShell::stageContainer()` for `IsoRenderer`), `240x316` right context panel (inspector + mode/audio/SYS buttons), `800x120` bottom dock (`LV_OBJ_FLAG_OVERFLOW_VISIBLE` with `4` x `180x104` animated `CardWidget`s supporting Arm → Inspect/Play/Discard modal), and a pop-over **SYS** Hardware Diagnostics modal.
+  - **PSRAM Allocation:** Allocate LVGL v8.4 double draw buffers (`800x60` x 2), `GameDatabase` (`GameData`) and ArduinoJson v7 parse scratchpads, the `792x308` RGB565 `IsoRenderer` canvas (~476 KB), world state arrays, and streamed AI voice buffers in PSRAM (`ps_malloc`), never internal SRAM.
+  - **Internal Storage (`LittleFS`) & MSPI Bus Discipline:** Serialized via `StorageManager` FreeRTOS mutex with atomic `.tmp` + `rename` writes. Because QIO Flash and Octal PSRAM share the ESP32-S3 MSPI bus, **never** write to LittleFS synchronously inside an LVGL touch callback—debounce/defer flash writes in `loop()` while audio is idle so sector erases never starve the RGB LCD GDMA FIFO.
+  - **Single-Touch UX & Adaptive 800x480 Shell (`UiTheme` + `UiShell` + `CardWidget` + `IsoRenderer`):**
+    - GT911 is single-touch—no dual-thumb virtual joysticks, minimum `>= 56x56` px buttons.
+    - **Tavern Mode:** `800x44` top status bar, `560x316` center stage, `240x316` right context panel (`DELVE FLOOR 1`, `AUDIO`, `SYS`), `800x120` bottom dock (`4` x `180x104` cards), and pop-over **SYS** Diagnostics modal.
+    - **Dungeon Mode (Full-Bleed):** Hides the right panel and Tavern header so `stageViewport_` expands to `800x316` (`792x308` PSRAM `IsoRenderer` canvas with `144x58` px tiles). Floating glass pills (Top-Left room/torch badge, Top-Right event toast) and a Bottom-Right `128x56` px context button (`END TURN` / `ALE STOP`) sit above the canvas without blocking tile taps; bottom dock keeps `LV_OBJ_FLAG_OVERFLOW_VISIBLE` for Arm → Inspect/Play/Discard card animations.
 
 ## 3. Optional Satellite Node: Heltec V4 R8 (RF / Off-Grid Bridge)
 - **MCU / Radio:** ESP32-S3 + Semtech SX1262 LoRa transceiver (US915 / 902-928 MHz).
@@ -60,7 +63,7 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
 ## 5. Game Systems (Data-Driven on `littlefs:/game_data/`)
 - **PSRAM Data Engine (`GameData` + `GameDataDefaults`):** Auto-seeds `/game_data/{classes,cards,monsters,curses}.json` from Flash `.rodata` on first boot (atomic LittleFS writes) and parses all packs into a PSRAM-allocated `GameDatabase` (`8` starter classes, `39` cards including `3` Mischief and `4` Curse cards, `8` monsters, `4` knockout strikes) ready for Tier-1 Content OTA overrides. Active `starter_class` persists in `/config.ini` via debounced writes.
 - **8 Starter Classes (`classes.json`):** Keg-Knight, Hex-Slinger, Back-Alley Bastard, Plague-Barber, Tax-Collector, Barrel-Mancer, Doom-Bard, Feral Janitor.
-- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip) -> 2.5D Isometric Delving (fog-of-war, traps, d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
+- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip) -> 2.5D Isometric Delving (fog-of-war, traps, Ale Stop shrines, d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
 - **Progressive Knockout ("Walk of Shame"):**
   - *Strike 1:* 50% HP at tavern, -15% unbanked gold, 1 Cursed Trait Card in hand.
   - *Strike 2:* Highest-rarity unequipped item confiscated, black-eye portrait, +25% shop prices.
