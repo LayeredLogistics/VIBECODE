@@ -7,6 +7,9 @@
 
 namespace sunkpint {
 
+struct EncounterDef;
+struct EncounterOutcome;
+
 constexpr uint8_t kDockSlotCount = 4;
 
 enum class ShellMode : uint8_t {
@@ -20,6 +23,7 @@ struct ShellCallbacks {
     void (*onCardPlayed)(uint8_t slotIdx)                     = nullptr;
     void (*onCardDiscarded)(uint8_t slotIdx)                  = nullptr;
     void (*onDungeonAction)()                                 = nullptr;
+    void (*onEncounterChoice)(uint8_t choiceIdx)              = nullptr;
     void (*onCycleClass)()                                    = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
     void (*onTestAudio)()                                     = nullptr;
@@ -92,6 +96,13 @@ public:
     void closeCardModal();
     bool isCardModalOpen() const;
 
+    void openEncounterModal(const EncounterDef& enc,
+                            const uint8_t choiceOrder[3],
+                            int8_t classBonus);
+    void showEncounterOutcome(const EncounterOutcome& outcome);
+    void closeEncounterModal();
+    bool isEncounterModalOpen() const;
+
     lv_obj_t* stageContainer() const;
 
 private:
@@ -102,6 +113,7 @@ private:
     void buildBottomDock(lv_obj_t* scr);
     void buildDiagnosticsModal(lv_obj_t* scr);
     void buildCardModal(lv_obj_t* scr);
+    void buildEncounterModal(lv_obj_t* scr);
 
     void applyModeVisuals();
     void refreshStageViewport();
@@ -121,6 +133,8 @@ private:
     static void onCardPlayEvent(lv_event_t* e);
     static void onCardDiscardEvent(lv_event_t* e);
     static void onCardCloseEvent(lv_event_t* e);
+    static void onEncChoiceEvent(lv_event_t* e);
+    static void onEncCloseEvent(lv_event_t* e);
 
     ShellCallbacks cb_{};
     ShellMode      mode_           = ShellMode::kTavern;
@@ -178,6 +192,15 @@ private:
     lv_obj_t* lblCardDesc_       = nullptr;
     lv_obj_t* btnCardPlay_       = nullptr;
     lv_obj_t* lblCardPlay_       = nullptr;
+
+    lv_obj_t* encBackdrop_       = nullptr;
+    lv_obj_t* lblEncTitle_       = nullptr;
+    lv_obj_t* lblEncBonus_       = nullptr;
+    lv_obj_t* lblEncRoll_        = nullptr;
+    lv_obj_t* lblEncBody_        = nullptr;
+    lv_obj_t* btnEncChoice_[3]   = {nullptr, nullptr, nullptr};
+    lv_obj_t* lblEncChoice_[3]   = {nullptr, nullptr, nullptr};
+    lv_obj_t* btnEncContinue_    = nullptr;
 };
 
 }  // namespace sunkpint

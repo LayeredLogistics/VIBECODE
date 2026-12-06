@@ -8,8 +8,8 @@
 - `partitions_sunkpint_16mb.csv` — Custom 16 MB Flash layout: two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB internal LittleFS (`spiffs` subtype).
 - `include/lv_conf.h` — Single global LVGL v8.4 configuration resolved across all libraries via `-Iinclude`.
 - `shared/Protocol.h` — Single source of truth for packed binary structs, message enums, and inline CRC16 helpers.
-- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`, `IsoRenderer.h`.
-- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `IsoRenderer.cpp`, `main.cpp`.
+- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`, `UiTheme.h`, `UiShell.h`, `GameData.h`, `GameDataDefaults.h`, `CardWidget.h`, `IsoRenderer.h`, `ExplorationEngine.h`.
+- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `UiTheme.cpp`, `UiShell.cpp`, `GameData.cpp`, `GameDataDefaults.cpp`, `CardWidget.cpp`, `IsoRenderer.cpp`, `ExplorationEngine.cpp`, `main.cpp`.
 - `heltec_v4_r8/src/` — `main.cpp` (optional off-grid LoRa / ESP-NOW companion node).
 - `docs/ARCHITECTURE.md` — Static hardware truth, build flags, bus constraints, and game architecture.
 - `docs/STATE.md` — Rolling session checkpoint, active working files, and phased Goal roadmap.
@@ -62,8 +62,9 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
 
 ## 5. Game Systems (Data-Driven on `littlefs:/game_data/`)
 - **PSRAM Data Engine (`GameData` + `GameDataDefaults`):** Auto-seeds `/game_data/{classes,cards,monsters,curses}.json` from Flash `.rodata` on first boot (atomic LittleFS writes) and parses all packs into a PSRAM-allocated `GameDatabase` (`8` starter classes, `39` cards including `3` Mischief and `4` Curse cards, `8` monsters, `4` knockout strikes) ready for Tier-1 Content OTA overrides. Active `starter_class` persists in `/config.ini` via debounced writes.
+- **Exploration & Blind Encounters (`ExplorationEngine`):** Zero-heap BFS tap-to-move pathfinding (`160 ms/step`), Torch fuel pips (`0–8` scaling fog radius `1–3`), procedural 5x4 cellar room breaches with random Ale Stop shrines, and 3-choice blind d20 encounters (hidden DCs, uniform button styling, Fisher-Yates shuffled choice order, class `d20Bonus`).
 - **8 Starter Classes (`classes.json`):** Keg-Knight, Hex-Slinger, Back-Alley Bastard, Plague-Barber, Tax-Collector, Barrel-Mancer, Doom-Bard, Feral Janitor.
-- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip) -> 2.5D Isometric Delving (fog-of-war, traps, Ale Stop shrines, d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
+- **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip) -> 2.5D Isometric Delving (fog-of-war, traps, Ale Stop shrines, blind d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
 - **Progressive Knockout ("Walk of Shame"):**
   - *Strike 1:* 50% HP at tavern, -15% unbanked gold, 1 Cursed Trait Card in hand.
   - *Strike 2:* Highest-rarity unequipped item confiscated, black-eye portrait, +25% shop prices.

@@ -1,5 +1,6 @@
 #include "UiShell.h"
 
+#include "ExplorationEngine.h"
 #include "UiTheme.h"
 
 #include <cstdio>
@@ -68,9 +69,7 @@ lv_obj_t* makeActionBtn(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
 
     lv_obj_t* lbl = makeLabel(btn, UiTheme::fontSmall(), UiColors::kTextParchment, labelText);
     lv_obj_center(lbl);
-    if (outLabel != nullptr) {
-        *outLabel = lbl;
-    }
+    if (outLabel != nullptr) *outLabel = lbl;
     return btn;
 }
 
@@ -110,6 +109,7 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
     buildBottomDock(scr);
     buildDiagnosticsModal(scr);
     buildCardModal(scr);
+    buildEncounterModal(scr);
 
     initialized_ = true;
     applyModeVisuals();
@@ -119,6 +119,7 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
 void UiShell::setMode(ShellMode mode) {
     if (!initialized_) return;
     closeCardModal();
+    closeEncounterModal();
     mode_         = mode;
     selectedSlot_ = -1;
     applyModeVisuals();
@@ -264,6 +265,7 @@ void UiShell::openDiagnostics(bool open) {
     if (!initialized_ || diagBackdrop_ == nullptr) return;
     if (open) {
         closeCardModal();
+        closeEncounterModal();
         lv_obj_clear_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(diagBackdrop_);
     } else {
@@ -298,13 +300,9 @@ void UiShell::openCardModal(uint8_t slotIdx) {
                           card->aoe ? "   |   AOE" : "");
     lv_label_set_text(lblCardDesc_, card->description);
 
-    if (card->kind == CardKind::kCurse) {
-        lv_label_set_text(lblCardPlay_, "CURSED");
-    } else if (modalPlayable_) {
-        lv_label_set_text_fmt(lblCardPlay_, "PLAY (%u AP)", static_cast<unsigned>(card->apCost));
-    } else {
-        lv_label_set_text_fmt(lblCardPlay_, "NEED %u AP", static_cast<unsigned>(card->apCost));
-    }
+    if (card->kind == CardKind::kCurse) lv_label_set_text(lblCardPlay_, "CURSED");
+    else if (modalPlayable_) lv_label_set_text_fmt(lblCardPlay_, "PLAY (%u AP)", static_cast<unsigned>(card->apCost));
+    else lv_label_set_text_fmt(lblCardPlay_, "NEED %u AP", static_cast<unsigned>(card->apCost));
 
     lv_obj_set_style_opa(btnCardPlay_, modalPlayable_ ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
     if (modalPlayable_) lv_obj_add_flag(btnCardPlay_, LV_OBJ_FLAG_CLICKABLE);
@@ -317,14 +315,73 @@ void UiShell::openCardModal(uint8_t slotIdx) {
 void UiShell::closeCardModal() {
     modalSlot_     = -1;
     modalPlayable_ = false;
-    if (initialized_ && cardBackdrop_ != nullptr) {
-        lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
-    }
+    if (initialized_ && cardBackdrop_ != nullptr) lv_obj_add_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool UiShell::isCardModalOpen() const {
     return initialized_ && cardBackdrop_ != nullptr &&
            !lv_obj_has_flag(cardBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UiShell::openEncounterModal(const EncounterDef& enc,
+                                 const uint8_t choiceOrder[3],
+                                 int8_t classBonus) {
+    if (!initialized_ || encBackdrop_ == nullptr) return;
+    closeCardModal();
+    openDiagnostics(false);
+
+    lv_label_set_text(lblEncTitle_, enc.title);
+    lv_label_set_text_fmt(lblEncBonus_, "d20 %+d", static_cast<int>(classBonus));
+    lv_obj_add_flag(lblEncRoll_, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(lblEncBody_, enc.prompt);
+    lv_obj_set_pos(lblEncBody_, 0, 52);
+
+    for (uint8_t i = 0; i < 3; ++i) {
+        const uint8_t mapped = (choiceOrder != nullptr && choiceOrder[i] < kEncounterChoiceCount)
+                                   ? choiceOrder[i]
+                                   : i;
+        lv_label_set_text(lblEncChoice_[i], enc.choices[mapped].label);
+        lv_obj_clear_flag(btnEncChoice_[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_add_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_clear_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(encBackdrop_);
+}
+
+void UiShell::showEncounterOutcome(const EncounterOutcome& outcome) {
+    if (!initialized_ || encBackdrop_ == nullptr) return;
+
+    if (outcome.dc > 0U) {
+        lv_label_set_text_fmt(
+            lblEncRoll_, "ROLLED %u %+d = %d  |  %s",
+            static_cast<unsigned>(outcome.rawRoll), static_cast<int>(outcome.bonus),
+            static_cast<int>(outcome.totalRoll),
+            outcome.success ? "SUCCESS!" : "FAIL!"
+        );
+    } else {
+        lv_label_set_text(lblEncRoll_, "NO ROLL NEEDED");
+    }
+    lv_obj_set_style_text_color(
+        lblEncRoll_,
+        lv_color_hex(outcome.success ? UiColors::kEmerald : UiColors::kCrimson),
+        LV_PART_MAIN
+    );
+    lv_obj_clear_flag(lblEncRoll_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(lblEncBody_, 0, 82);
+    lv_label_set_text(lblEncBody_, outcome.summary);
+
+    for (uint8_t i = 0; i < 3; ++i) lv_obj_add_flag(btnEncChoice_[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UiShell::closeEncounterModal() {
+    if (initialized_ && encBackdrop_ != nullptr) lv_obj_add_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
+}
+
+bool UiShell::isEncounterModalOpen() const {
+    return initialized_ && encBackdrop_ != nullptr &&
+           !lv_obj_has_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
 lv_obj_t* UiShell::stageContainer() const { return stageViewport_; }
@@ -518,6 +575,48 @@ void UiShell::buildCardModal(lv_obj_t* scr) {
     lv_obj_add_event_cb(btnClose, onCardCloseEvent, LV_EVENT_CLICKED, this);
 }
 
+void UiShell::buildEncounterModal(lv_obj_t* scr) {
+    encBackdrop_ = makeStaticBox(
+        scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()
+    );
+    lv_obj_add_flag(encBackdrop_, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t* box = lv_obj_create(encBackdrop_);
+    lv_obj_remove_style_all(box);
+    lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
+    lv_obj_set_size(box, 640, 320);
+    lv_obj_center(box);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    lblEncTitle_ = makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "ENCOUNTER");
+    lv_obj_set_pos(lblEncTitle_, 0, 0);
+
+    lblEncBonus_ = makeLabel(box, UiTheme::fontSmall(), UiColors::kArcane, "d20 +0");
+    lv_obj_align(lblEncBonus_, LV_ALIGN_TOP_RIGHT, 0, 6);
+
+    lblEncRoll_ = makeLabel(box, UiTheme::fontMedium(), UiColors::kEmerald, "");
+    lv_obj_set_pos(lblEncRoll_, 0, 44);
+    lv_obj_set_width(lblEncRoll_, 604);
+    lv_obj_add_flag(lblEncRoll_, LV_OBJ_FLAG_HIDDEN);
+
+    lblEncBody_ = makeLabel(box, UiTheme::fontMedium(), UiColors::kTextParchment, "");
+    lv_obj_set_pos(lblEncBody_, 0, 52);
+    lv_obj_set_size(lblEncBody_, 604, 148);
+    lv_label_set_long_mode(lblEncBody_, LV_LABEL_LONG_WRAP);
+
+    for (uint8_t i = 0; i < 3; ++i) {
+        btnEncChoice_[i] = makeActionBtn(
+            box, static_cast<lv_coord_t>(i * 204), 222, 196, 60,
+            UiTheme::btnSlateStyle(), "OPTION", &lblEncChoice_[i]
+        );
+        lv_obj_add_event_cb(btnEncChoice_[i], onEncChoiceEvent, LV_EVENT_CLICKED, this);
+    }
+
+    btnEncContinue_ = makeActionBtn(box, 192, 222, 220, 60, UiTheme::btnBrassStyle(), "CONTINUE", nullptr);
+    lv_obj_add_event_cb(btnEncContinue_, onEncCloseEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_flag(btnEncContinue_, LV_OBJ_FLAG_HIDDEN);
+}
+
 void UiShell::applyModeVisuals() {
     const bool inDungeon = (mode_ == ShellMode::kDungeon);
 
@@ -543,7 +642,7 @@ void UiShell::applyModeVisuals() {
         lv_obj_move_foreground(btnDungeonAction_);
         lv_obj_move_foreground(bottomDock_);
 
-        setInspectorText("CELLAR DELVE", "Tap green tiles to move.\nFind an Ale Stop to return.");
+        setInspectorText("CELLAR DELVE", "Tap any visible tile to walk.\nBreach doors to delve deeper.");
     } else {
         lv_obj_clear_flag(rightPanel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
@@ -613,9 +712,7 @@ void UiShell::refreshDockCards() {
 
 void UiShell::selectDockSlot(uint8_t idx) {
     if (idx >= kDockSlotCount) return;
-    for (uint8_t i = 0; i < kDockSlotCount; ++i) {
-        dockCards_[i].setSelected(i == idx, true);
-    }
+    for (uint8_t i = 0; i < kDockSlotCount; ++i) dockCards_[i].setSelected(i == idx, true);
     selectedSlot_ = static_cast<int8_t>(idx);
 
     if (mode_ == ShellMode::kTavern) {
@@ -716,6 +813,23 @@ void UiShell::onCardDiscardEvent(lv_event_t* e) {
 void UiShell::onCardCloseEvent(lv_event_t* e) {
     auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
     if (self != nullptr) self->closeCardModal();
+}
+
+void UiShell::onEncChoiceEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self == nullptr || self->cb_.onEncounterChoice == nullptr) return;
+    lv_obj_t* target = lv_event_get_target(e);
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (self->btnEncChoice_[i] == target) {
+            self->cb_.onEncounterChoice(i);
+            return;
+        }
+    }
+}
+
+void UiShell::onEncCloseEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self != nullptr) self->closeEncounterModal();
 }
 
 }  // namespace sunkpint
