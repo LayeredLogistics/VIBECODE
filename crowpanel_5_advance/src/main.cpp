@@ -1,11 +1,13 @@
 #include <Arduino.h>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <esp_mac.h>
 #include <lvgl.h>
 
 #include "AppConfig.h"
+#include "AudioEngine.h"
 #include "DisplayDriver.h"
 #include "Protocol.h"
 #include "RtcClock.h"
@@ -15,7 +17,7 @@ namespace {
 
 constexpr uint32_t kHeartbeatIntervalMs = 2000;
 constexpr uint32_t kClockIntervalMs     = 1000;
-constexpr size_t   kSerialCmdBufSize    = 64;
+constexpr size_t   kSerialCmdBufSize    = 128;
 
 uint32_t g_nodeId          = 0;
 uint16_t g_seqNum          = 0;
@@ -26,11 +28,13 @@ uint32_t g_lastClockMs     = 0;
 sunkpint::StorageManager g_storage;
 sunkpint::AppConfig      g_config;
 sunkpint::RtcClock       g_rtc;
+sunkpint::AudioEngine    g_audio;
 
 bool g_displayReady = false;
 bool g_fsMounted    = false;
 bool g_cfgLoaded    = false;
 bool g_rtcReady     = false;
+bool g_audioReady   = false;
 
 char   g_serialCmdBuf[kSerialCmdBufSize] = {0};
 size_t g_serialCmdLen                    = 0;
@@ -40,6 +44,7 @@ lv_obj_t* g_lblStorage = nullptr;
 lv_obj_t* g_lblClock   = nullptr;
 lv_obj_t* g_lblStats   = nullptr;
 lv_obj_t* g_lblTouch   = nullptr;
+lv_obj_t* g_lblAudio   = nullptr;
 
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
@@ -57,6 +62,14 @@ void applyConfigBrightness() {
     const uint8_t pct = g_config.data().brightness;
     const uint8_t raw = static_cast<uint8_t>((static_cast<uint16_t>(pct) * 255U) / 100U);
     DisplayDriver::setBrightness(raw);
+}
+
+void applyConfigAudio() {
+    if (!g_audioReady) {
+        return;
+    }
+    g_audio.setVolume(g_config.data().volume);
+    g_audio.setMuted(g_config.data().muted);
 }
 
 void refreshStorageHud() {
@@ -92,6 +105,30 @@ void refreshStorageHud() {
             g_config.isMaster() ? "MASTER" : "PLAYER"
         );
     }
+}
+
+void refreshAudioHud() {
+    if (!g_lblAudio) {
+        return;
+    }
+    if (!g_audioReady) {
+        lv_obj_set_style_text_color(g_lblAudio, lv_color_hex(0xF85149), LV_PART_MAIN);
+        lv_label_set_text(g_lblAudio, "AUDIO: I2S INIT FAILED (Check DIP 0 0)");
+        return;
+    }
+
+    const bool muted = g_audio.isMuted();
+    lv_obj_set_style_text_color(
+        g_lblAudio,
+        muted ? lv_color_hex(0xD29922) : lv_color_hex(0xA371F7),
+        LV_PART_MAIN
+    );
+    lv_label_set_text_fmt(
+        g_lblAudio,
+        "AUDIO: I2S 24kHz READY  |  VOL: %u%%%s",
+        static_cast<unsigned>(g_audio.volume()),
+        muted ? "  [MUTED]" : ""
+    );
 }
 
 void refreshClockHud() {
@@ -132,7 +169,9 @@ void initStorageAndConfig() {
     g_cfgLoaded = g_config.load(g_storage);
     g_config.logSummary();
     applyConfigBrightness();
+    applyConfigAudio();
     refreshStorageHud();
+    refreshAudioHud();
 }
 
 void onTestBtnClicked(lv_event_t* e) {
@@ -153,8 +192,24 @@ void onTestBtnClicked(lv_event_t* e) {
 void onReloadFsClicked(lv_event_t* e) {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         Serial.println("[CrowPanel 5.0] Reloading LittleFS & /config.ini...");
+        g_audio.stop();
         g_storage.end();
         initStorageAndConfig();
+    }
+}
+
+void onTestAudioClicked(lv_event_t* e) {
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        if (g_audioReady) {
+            const bool queued = g_audio.playTestChime();
+            Serial.printf("[CrowPanel 5.0] Test audio chime %s (vol=%u%%, muted=%d)\n",
+                          queued ? "queued" : "queue full",
+                          static_cast<unsigned>(g_audio.volume()),
+                          g_audio.isMuted() ? 1 : 0);
+        } else {
+            Serial.println("[CrowPanel 5.0] AudioEngine not initialized.");
+        }
+        refreshAudioHud();
     }
 }
 
@@ -170,62 +225,77 @@ void buildBootHud() {
         "THE SUNKEN PINT  |  NODE 0x%08lX",
         static_cast<unsigned long>(g_nodeId)
     );
-    lv_obj_align(g_lblHeader, LV_ALIGN_TOP_MID, 0, 20);
+    lv_obj_align(g_lblHeader, LV_ALIGN_TOP_MID, 0, 18);
 
     g_lblStorage = lv_label_create(scr);
     lv_obj_set_style_text_font(g_lblStorage, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(g_lblStorage, lv_color_hex(0x8B949E), LV_PART_MAIN);
     lv_label_set_text(g_lblStorage, "FS: Initializing...");
-    lv_obj_align(g_lblStorage, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_align(g_lblStorage, LV_ALIGN_TOP_MID, 0, 52);
 
     g_lblClock = lv_label_create(scr);
     lv_obj_set_style_text_font(g_lblClock, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_color(g_lblClock, lv_color_hex(0x79C0FF), LV_PART_MAIN);
     lv_label_set_text(g_lblClock, "WORLD CLOCK: Probing RTC...");
-    lv_obj_align(g_lblClock, LV_ALIGN_TOP_MID, 0, 84);
+    lv_obj_align(g_lblClock, LV_ALIGN_TOP_MID, 0, 80);
 
     g_lblStats = lv_label_create(scr);
     lv_obj_set_style_text_font(g_lblStats, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_color(g_lblStats, lv_color_hex(0xC9D1D9), LV_PART_MAIN);
     lv_label_set_text(g_lblStats, "Initializing telemetry & protocol heartbeat...");
-    lv_obj_align(g_lblStats, LV_ALIGN_CENTER, 0, -32);
+    lv_obj_align(g_lblStats, LV_ALIGN_CENTER, 0, -34);
 
     lv_obj_t* btnTouch = lv_btn_create(scr);
-    lv_obj_set_size(btnTouch, 270, 64);
-    lv_obj_align(btnTouch, LV_ALIGN_CENTER, -150, 56);
+    lv_obj_set_size(btnTouch, 236, 64);
+    lv_obj_align(btnTouch, LV_ALIGN_CENTER, -256, 50);
     lv_obj_set_style_bg_color(btnTouch, lv_color_hex(0x238636), LV_PART_MAIN);
     lv_obj_add_event_cb(btnTouch, onTestBtnClicked, LV_EVENT_CLICKED, nullptr);
-
     lv_obj_t* btnTouchLbl = lv_label_create(btnTouch);
     lv_obj_set_style_text_font(btnTouchLbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(btnTouchLbl, "TEST TOUCH & PING");
+    lv_label_set_text(btnTouchLbl, "TEST TOUCH");
     lv_obj_center(btnTouchLbl);
 
     lv_obj_t* btnReload = lv_btn_create(scr);
-    lv_obj_set_size(btnReload, 270, 64);
-    lv_obj_align(btnReload, LV_ALIGN_CENTER, 150, 56);
+    lv_obj_set_size(btnReload, 236, 64);
+    lv_obj_align(btnReload, LV_ALIGN_CENTER, 0, 50);
     lv_obj_set_style_bg_color(btnReload, lv_color_hex(0x1F6FEB), LV_PART_MAIN);
     lv_obj_add_event_cb(btnReload, onReloadFsClicked, LV_EVENT_CLICKED, nullptr);
-
     lv_obj_t* btnReloadLbl = lv_label_create(btnReload);
     lv_obj_set_style_text_font(btnReloadLbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(btnReloadLbl, "RELOAD FS CONFIG");
+    lv_label_set_text(btnReloadLbl, "RELOAD FS");
     lv_obj_center(btnReloadLbl);
+
+    lv_obj_t* btnAudio = lv_btn_create(scr);
+    lv_obj_set_size(btnAudio, 236, 64);
+    lv_obj_align(btnAudio, LV_ALIGN_CENTER, 256, 50);
+    lv_obj_set_style_bg_color(btnAudio, lv_color_hex(0x8957E5), LV_PART_MAIN);
+    lv_obj_add_event_cb(btnAudio, onTestAudioClicked, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t* btnAudioLbl = lv_label_create(btnAudio);
+    lv_obj_set_style_text_font(btnAudioLbl, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_label_set_text(btnAudioLbl, "TEST AUDIO");
+    lv_obj_center(btnAudioLbl);
 
     g_lblTouch = lv_label_create(scr);
     lv_obj_set_style_text_font(g_lblTouch, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(g_lblTouch, lv_color_hex(0x8B949E), LV_PART_MAIN);
     lv_label_set_text(g_lblTouch, "Touch Taps: 0 (Tap button above to verify GT911)");
-    lv_obj_align(g_lblTouch, LV_ALIGN_CENTER, 0, 126);
+    lv_obj_align(g_lblTouch, LV_ALIGN_CENTER, 0, 110);
+
+    g_lblAudio = lv_label_create(scr);
+    lv_obj_set_style_text_font(g_lblAudio, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_color(g_lblAudio, lv_color_hex(0xA371F7), LV_PART_MAIN);
+    lv_label_set_text(g_lblAudio, "AUDIO: Initializing I2S...");
+    lv_obj_align(g_lblAudio, LV_ALIGN_CENTER, 0, 136);
 
     lv_obj_t* lblHint = lv_label_create(scr);
     lv_obj_set_style_text_font(lblHint, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(lblHint, lv_color_hex(0x6E7681), LV_PART_MAIN);
-    lv_label_set_text(lblHint, "Serial CLI: TIME | TIME YYYY-MM-DD HH:MM:SS | I2CSCAN");
-    lv_obj_align(lblHint, LV_ALIGN_BOTTOM_MID, 0, -16);
+    lv_label_set_text(lblHint, "CLI: TIME | I2CSCAN | BEEP [Hz ms] | VOL [0-100] | MUTE | PLAY /path.wav | STOP");
+    lv_obj_align(lblHint, LV_ALIGN_BOTTOM_MID, 0, -14);
 
     refreshStorageHud();
     refreshClockHud();
+    refreshAudioHud();
 }
 
 void updateHeartbeatAndHud() {
@@ -282,6 +352,13 @@ bool startsWithIgnoreCase(const char* str, const char* prefix) {
     return true;
 }
 
+const char* skipSpaces(const char* p) {
+    while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) {
+        ++p;
+    }
+    return p;
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) {
         ++line;
@@ -299,12 +376,70 @@ void handleSerialCommand(char* line) {
         return;
     }
 
-    if (startsWithIgnoreCase(line, "TIME")) {
-        const char* arg = line + 4;
-        while (*arg != '\0' && std::isspace(static_cast<unsigned char>(*arg))) {
-            ++arg;
+    if (startsWithIgnoreCase(line, "BEEP") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
+        if (*arg == '\0') {
+            g_audio.playTestChime();
+            Serial.println("[AUDIO] Queued test chime.");
+        } else {
+            unsigned int freq = 0;
+            unsigned int dur  = 0;
+            if (std::sscanf(arg, "%u %u", &freq, &dur) == 2 && freq >= 50 && freq <= 8000 && dur > 0 && dur <= 5000) {
+                g_audio.playTone(static_cast<uint16_t>(freq), static_cast<uint16_t>(dur));
+                Serial.printf("[AUDIO] Queued tone %u Hz for %u ms.\n", freq, dur);
+            } else {
+                Serial.println("[AUDIO] Usage: BEEP  OR  BEEP <freqHz 50-8000> <durationMs 1-5000>");
+            }
         }
+        return;
+    }
 
+    if (startsWithIgnoreCase(line, "VOL") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
+        const char* arg = skipSpaces(line + 3);
+        if (*arg == '\0') {
+            Serial.printf("[AUDIO] Volume=%u%%, Muted=%s\n",
+                          static_cast<unsigned>(g_audio.volume()),
+                          g_audio.isMuted() ? "yes" : "no");
+        } else {
+            char* endPtr = nullptr;
+            const unsigned long val = std::strtoul(arg, &endPtr, 10);
+            if (endPtr != arg && *endPtr == '\0' && val <= 100UL) {
+                g_audio.setVolume(static_cast<uint8_t>(val));
+                refreshAudioHud();
+                Serial.printf("[AUDIO] Volume set to %lu%%\n", val);
+            } else {
+                Serial.println("[AUDIO] Usage: VOL <0-100>");
+            }
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "MUTE") && line[4] == '\0') {
+        g_audio.setMuted(!g_audio.isMuted());
+        refreshAudioHud();
+        Serial.printf("[AUDIO] Mute=%s\n", g_audio.isMuted() ? "ON" : "OFF");
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "STOP") && line[4] == '\0') {
+        g_audio.stop();
+        Serial.println("[AUDIO] Playback stopped.");
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "PLAY") && std::isspace(static_cast<unsigned char>(line[4]))) {
+        const char* path = skipSpaces(line + 4);
+        if (path[0] == '/') {
+            Serial.printf("[AUDIO] %s WAV: %s\n",
+                          g_audio.playWav(path) ? "Queued" : "Failed to queue", path);
+        } else {
+            Serial.println("[AUDIO] Usage: PLAY /audio/sfx/example.wav");
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(line, "TIME") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
         if (*arg == '\0') {
             sunkpint::RtcDateTime now{};
             if (g_rtc.read(now)) {
@@ -334,7 +469,7 @@ void handleSerialCommand(char* line) {
         return;
     }
 
-    Serial.println("[CLI] Commands: TIME | TIME YYYY-MM-DD HH:MM:SS | I2CSCAN");
+    Serial.println("[CLI] Commands: TIME | I2CSCAN | BEEP [Hz ms] | VOL [0-100] | MUTE | PLAY </path.wav> | STOP");
 }
 
 void pollSerialCli() {
@@ -369,6 +504,10 @@ void setup() {
     Serial.println("=== CrowPanel Advance 5.0: Mounting LittleFS & Config ===");
     initStorageAndConfig();
 
+    Serial.println("=== CrowPanel Advance 5.0: Starting I2S Audio Engine ===");
+    g_audioReady = g_audio.begin(&g_storage, DisplayDriver::setAmpEnabled);
+    applyConfigAudio();
+
     if (g_displayReady) {
         buildBootHud();
     } else {
@@ -376,12 +515,18 @@ void setup() {
     }
 
     updateHeartbeatAndHud();
-    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d)\n",
-                  g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0, g_fsMounted ? 1 : 0);
+    Serial.printf("[CrowPanel 5.0] Boot complete (Display=%d, RTC=%d, FS=%d, Audio=%d)\n",
+                  g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0,
+                  g_fsMounted ? 1 : 0, g_audioReady ? 1 : 0);
+
+    if (g_audioReady) {
+        g_audio.playTestChime();
+    }
 }
 
 void loop() {
     DisplayDriver::tick();
+    g_audio.tick();
     pollSerialCli();
 
     const uint32_t now = millis();

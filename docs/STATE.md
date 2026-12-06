@@ -2,25 +2,27 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** CrowPanel Advance 5.0 verified on hardware with 800x480 PSRAM LVGL v8.4, STC8H1K28 (`0x30`) backlight, PCF8563/BM8563 RTC (`0x51`, power-cycle persistent, `VL=0`), GT911 (`0x5D`) touch, and CH340 Serial. Storage migrated from microSD to internal 16 MB LittleFS (`partitions_sunkpint_16mb.csv`) so DIP `0 0` (`mic&spk`) dedicates `GPIO4`/`5`/`6` to onboard I2S speaker audio with zero pin conflicts.
+**Status:** **Phase 1 Complete & Hardware-Verified.** CrowPanel Advance 5.0 verified on DIP `0 0` (`mic&spk`) with 800x480 PSRAM LVGL v8.4, STC8H1K28 (`0x30`) backlight + speaker amp gate (`248`/`249`), PCF8563/BM8563 RTC (`0x51`, power-cycle persistent, `VL=0`), GT911 (`0x5D`) touch, internal 16 MB LittleFS (`partitions_sunkpint_16mb.csv`), `/config.ini`, CH340 Serial CLI, and non-blocking Core 0 I2S `AudioEngine` (24 kHz startup chime verified on onboard speaker).
 
 ## Exact Next Task
-> **Verify LittleFS on DIP `0 0` & Build Goal 1.3 (Non-Blocking I2S Audio Engine):**
-> 1. Flip rear DIP switch to `0 0` (`mic&spk`), remove microSD card, flash `crowpanel_5_advance`, and confirm `FS: OK` (~6.87 MB LittleFS) + auto-created `/config.ini`.
-> 2. Implement `AudioEngine.h/.cpp` on a dedicated FreeRTOS task driving onboard I2S (`DOUT=4, BCLK=5, LRC=6`) + STC8H1K28 (`0x30`) amp gate (`248`/`249`), supporting LittleFS WAV SFX, PSRAM-streamed AI voice buffers, and volume/mute controls.
+> **Start Phase 2 — Goal 2.1 (Dark-Fantasy Tavern/Dungeon LVGL Shell):**
+> 1. Build a reusable `UiTheme` + `UiShell` module implementing the dark-fantasy palette, typography, top status bar (`800x44`: role/seat, HP/AP/Gold, live RTC clock, mute/audio status), right context panel (`240x316`), main center stage (`560x316`), and bottom card dock (`800x120`).
+> 2. Enforce GT911 single-touch ergonomics (`>= 56x56` px buttons, zero dual-thumb controls) and keep hardware diagnostic actions accessible via a Settings/Diagnostics overlay or Serial CLI.
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
 - [x] **Goal 0.2:** Base `shared/Protocol.h` packed CRC16 framing and `heltec_v4_r8/src/main.cpp` scaffolded.
 - [x] **Goal 0.3:** Final game design, 8 starter classes, Walk-of-Shame penalties, Two-Tier Wi-Fi OTA, and Gemini voice pipeline locked in `docs/ARCHITECTURE.md`.
-- [x] **Goal 1.1 — 16MB Dual-OTA Flags & Persistent Storage:** Locked `partitions_sunkpint_16mb.csv` (dual 4.5 MB OTA + ~6.87 MB LittleFS), `StorageManager.h/.cpp` (LittleFS-backed, mutex-serialized, atomic `.tmp` writes), and `AppConfig.h/.cpp` (`/config.ini`). *(Pending quick hardware boot check on DIP `0 0`.)*
-- [x] **Goal 1.2 — PSRAM Display, Touch & RTC Verified:** `DisplayDriver.h/.cpp` (`DIS02050A` RGB565 @ 14 MHz PCLK, `0x30` backlight, GT911 `0x5D`, dual PSRAM LVGL v8.4 buffers `800x60` x 2) and `RtcClock.h/.cpp` (PCF8563/BM8563 `0x51`, `VL=0` verified across power cycles, live HUD clock, Serial `TIME`/`I2CSCAN` CLI) all verified on hardware.
+- [x] **Goal 1.1 — 16MB Dual-OTA Flags & Persistent Storage:** Verified on DIP `0 0` with `partitions_sunkpint_16mb.csv` (dual 4.5 MB OTA + ~6.87 MB LittleFS), `StorageManager.h/.cpp` (LittleFS-backed, mutex-serialized, atomic `.tmp` writes), and `AppConfig.h/.cpp` (`/config.ini`).
+- [x] **Goal 1.2 — PSRAM Display, Touch & RTC Verified:** `DisplayDriver.h/.cpp` (`DIS02050A` RGB565 @ 14 MHz PCLK, `0x30` backlight + amp gate, GT911 `0x5D`, dual PSRAM LVGL v8.4 buffers `800x60` x 2) and `RtcClock.h/.cpp` (PCF8563/BM8563 `0x51`, `VL=0` verified across power cycles, live HUD clock, Serial `TIME`/`I2CSCAN` CLI).
+- [x] **Goal 1.3 — Non-Blocking I2S Audio Engine Verified:** `AudioEngine.h/.cpp` running on dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>` (`DOUT=4, BCLK=5, LRC=6`), main-loop `0x30` amp gate (`248` ON / `249` OFF with 500 ms idle-off), LittleFS 16-bit WAV streaming, PSRAM 24 kHz mono PCM playback, volume/mute controls, HUD **TEST AUDIO** button, and Serial `BEEP`/`VOL`/`MUTE`/`PLAY`/`STOP` CLI.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
 - **Rear DIP Switch (`0 0`):** Permanently set to `0 0` (`mic&spk`). `GPIO4`/`5`/`6` are dedicated to I2S speaker output; storage lives on internal LittleFS (`partitions_sunkpint_16mb.csv`).
 - **Serial Console Routing:** `crowpanel_5_advance` MUST use `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0); `heltec_v4_r8` keeps `-DARDUINO_USB_CDC_ON_BOOT=1`.
 - **LVGL v8.4 & Include Path:** `lvgl/lvgl@^8.4.0` is pinned; `-Iinclude` is mandatory in `[env:crowpanel_5_advance]` so LVGL resolves root `include/lv_conf.h`.
+- **ESP-IDF I2S Driver API:** Installed Arduino-ESP32 toolchain uses modern `<driver/i2s_std.h>` (no legacy `<driver/i2s.h>`, and `I2S_NUM_0` is not typed `i2s_port_t`—keep `constexpr auto kI2sPort = I2S_NUM_0;`). Never touch `Wire` from the Core 0 audio task; always gate `0x30` via `AudioEngine::tick()` on Core 1.
 - **16MB Dual-OTA + LittleFS Flash:** `partitions_sunkpint_16mb.csv` provides two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB LittleFS; keep `board_upload.flash_size = 16MB`, `board_upload.maximum_size = 16777216`, and `board_build.filesystem = littlefs`.
 - **CrowPanel Advance 5.0 (`DIS02050A`) I2C, RGB & I2S:**
   - I2C bus: `SDA=GPIO15`, `SCL=GPIO16` (STC8H1K28 `0x30`, PCF8563/BM8563 RTC `0x51`, GT911 `0x5D` with wake pulse `GPIO1`).
@@ -30,10 +32,10 @@
 
 ## Progressive Build Roadmap (Attainable Goals)
 
-### Phase 1: Hardware, OTA Config, PSRAM & Audio
-- [x] **Goal 1.1 — 16MB Dual-OTA Flags & LittleFS Config:** Migrated to `partitions_sunkpint_16mb.csv` + LittleFS for DIP `0 0`.
+### Phase 1: Hardware, OTA Config, PSRAM & Audio *(COMPLETE)*
+- [x] **Goal 1.1 — 16MB Dual-OTA Flags & LittleFS Config:** Verified on hardware with `partitions_sunkpint_16mb.csv` + LittleFS on DIP `0 0`.
 - [x] **Goal 1.2 — PSRAM Display, Touch & RTC:** Verified on hardware (`0x30`, `0x51`, `0x5D`, 7244 KB free PSRAM).
-- [ ] **Goal 1.3 — Non-Blocking I2S Audio Engine:** Implement `AudioEngine` on a dedicated FreeRTOS task playing 24 kHz mono WAV SFX from LittleFS and streamed AI voice from PSRAM with volume/mute controls.
+- [x] **Goal 1.3 — Non-Blocking I2S Audio Engine:** Verified on hardware (`AudioEngine` Core 0 task, `<driver/i2s_std.h>`, `0x30` amp gate, chime/WAV/PSRAM PCM, volume/mute).
 
 ### Phase 2: Dark-Fantasy UI, 8-Class JSON Loader & Card Widgets
 - [ ] **Goal 2.1 — Tavern/Dungeon LVGL Shell:** Build dark-fantasy theme, fonts, top status bar (`800x44`), right context panel (`240x316`), and bottom card dock (`800x120`) with >= 56x56 px targets.

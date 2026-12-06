@@ -8,8 +8,8 @@
 - `partitions_sunkpint_16mb.csv` — Custom 16 MB Flash layout: two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB internal LittleFS (`spiffs` subtype).
 - `include/lv_conf.h` — Single global LVGL v8.4 configuration resolved across all libraries via `-Iinclude`.
 - `shared/Protocol.h` — Single source of truth for packed binary structs, message enums, and inline CRC16 helpers.
-- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`.
-- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `main.cpp`.
+- `crowpanel_5_advance/include/` — `DisplayDriver.h`, `StorageManager.h`, `AppConfig.h`, `RtcClock.h`, `AudioEngine.h`.
+- `crowpanel_5_advance/src/` — `DisplayDriver.cpp`, `StorageManager.cpp`, `AppConfig.cpp`, `RtcClock.cpp`, `AudioEngine.cpp`, `main.cpp`.
 - `heltec_v4_r8/src/` — `main.cpp` (optional off-grid LoRa / ESP-NOW companion node).
 - `docs/ARCHITECTURE.md` — Static hardware truth, build flags, bus constraints, and game architecture.
 - `docs/STATE.md` — Rolling session checkpoint, active working files, and phased Goal roadmap.
@@ -29,8 +29,8 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - `lib_deps`: `lvgl/lvgl@^8.4.0`, `lovyan03/LovyanGFX@^1.2.0`, `bblanchon/ArduinoJson@^7.2.0`.
 - **Verified Pinouts & Bus Constraints (`DO NOT CHANGE`):**
   - **Rear DIP Switch (`DO NOT CHANGE`):** Permanently set to **`0 0` (`mic&spk`)** on all fleet units. On this PCB revision (`0 0 mic&spk`, `0 1 wm`, `1 1 mic&tf card`), `GPIO4`/`GPIO5`/`GPIO6` are physically multiplexed between I2S speaker and microSD; locking `0 0` dedicates those pins to I2S audio while `StorageManager` runs on internal LittleFS with zero SD/I2S bus conflict.
-  - **I2C Bus (`Wire`):** `SDA=GPIO15`, `SCL=GPIO16` — STC8H1K28 backlight/buzzer/amp controller (`0x30`), PCF8563/BM8563 RTC (`0x51`), GT911 touch (`0x5D` with wake pulse on `GPIO1`).
-  - **I2S Speaker Bus:** `DOUT=GPIO4`, `BCLK=GPIO5`, `LRC=GPIO6`, gated by STC8H1K28 (`0x30`) amp enable commands (`248` = ON, `249` = OFF).
+  - **I2C Bus (`Wire`):** `SDA=GPIO15`, `SCL=GPIO16` — STC8H1K28 backlight/buzzer/amp controller (`0x30`), PCF8563/BM8563 RTC (`0x51`), GT911 touch (`0x5D` with wake pulse on `GPIO1`). All `Wire` traffic runs exclusively on Core 1.
+  - **I2S Speaker Bus:** `DOUT=GPIO4`, `BCLK=GPIO5`, `LRC=GPIO6`, driven by `AudioEngine` on a dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>`. Amp gating via STC8H1K28 (`0x30`: `248` = ON, `249` = OFF with 500 ms idle-off) is executed strictly on Core 1 via `AudioEngine::tick()` -> `DisplayDriver::setAmpEnabled()`.
   - **RGB565 Panel Bus:** `B0..B4 = 21, 47, 48, 45, 38`, `G0..G5 = 9, 10, 11, 12, 13, 14`, `R0..R4 = 7, 17, 18, 3, 46`, `DE=42`, `VSYNC=41`, `HSYNC=40`, `PCLK=39`, `freq_write = 14000000`.
   - **Never** assign touch reset to `GPIO38` (active RGB Blue bit `B4`) or backlight PWM to `GPIO2`.
   - **PSRAM Allocation:** Allocate LVGL v8.4 double draw buffers (`800x60` x 2), isometric tile atlases, world state arrays, and streamed AI voice buffers in PSRAM (`ps_malloc`), never internal SRAM.
@@ -71,4 +71,5 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
 - **File Sizing & Memory:** Keep `.h`/`.cpp` modules under ~300-350 lines; avoid heap-fragmenting `String` loops in `loop()` or RTOS tasks.
 - **DO NOT CHANGE Log:**
   - Root `platformio.ini` uses `src_dir = .`, `default_envs = crowpanel_5_advance`, `partitions_sunkpint_16mb.csv`, and `-Iinclude` so LVGL v8.4 resolves root `include/lv_conf.h` cleanly on Windows.
-  - CrowPanel Advance 5.0 uses DIP `0 0` (`mic&spk`), `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0), `freq_write = 14000000`, and I2C `GPIO15`/`GPIO16` for backlight `0x30` + RTC `0x51` + GT911 `0x5D`.
+  - CrowPanel Advance 5.0 uses DIP `0 0` (`mic&spk`), `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0), `freq_write = 14000000`, and I2C `GPIO15`/`GPIO16` for backlight/amp `0x30` + RTC `0x51` + GT911 `0x5D`.
+  - Audio I2S uses modern ESP-IDF `<driver/i2s_std.h>` with `constexpr auto kI2sPort = I2S_NUM_0;` (legacy `<driver/i2s.h>` and `i2s_port_t` do not exist in this toolchain). Never call `Wire` from the Core 0 audio task; gate `0x30` only via Core 1 `AudioEngine::tick()`.

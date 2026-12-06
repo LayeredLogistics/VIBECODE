@@ -7,8 +7,10 @@ namespace DisplayDriver {
 namespace {
 
 constexpr uint16_t kLvglBufLines       = 60;
-constexpr uint8_t  kBacklightOffVal    = 245;  // Values >245 are reserved for buzzer/ctrl commands
+constexpr uint8_t  kBacklightOffVal    = 245;  // Values >245 are reserved for buzzer/amp/ctrl commands
 constexpr uint8_t  kBacklightBootSafe  = 0x10; // Bright on both V1.0/1.1 (0x05-0x10) & V1.2/1.3 (0-245 inv)
+constexpr uint8_t  kAmpEnableVal       = 248;  // STC8H1K28 speaker amplifier ON
+constexpr uint8_t  kAmpDisableVal      = 249;  // STC8H1K28 speaker amplifier OFF
 
 CrowPanel5LGFX g_lcd;
 bool           g_hasCtrl0x30 = false;
@@ -40,7 +42,8 @@ void initAdvanceBoardI2c() {
     g_hasCtrl0x30 = i2cProbe(I2C_ADDR_CTRL);
     if (g_hasCtrl0x30) {
         sendCtrlByte(kBacklightBootSafe);
-        Serial.println("[DisplayDriver] STC8H1K28 backlight controller (0x30) OK.");
+        sendCtrlByte(kAmpDisableVal);
+        Serial.println("[DisplayDriver] STC8H1K28 controller (0x30) OK (BL on, amp muted).");
     } else {
         Serial.println("[DisplayDriver] WARNING: Controller 0x30 not detected on GPIO15/16.");
     }
@@ -206,7 +209,7 @@ bool init() {
     g_indevDrv.read_cb = lvglTouchReadCb;
     lv_indev_drv_register(&g_indevDrv);
 
-    Serial.println("[DisplayDriver] CrowPanel Advance 5.0 (800x480 RGB + 0x30 BL + GT911) ready.");
+    Serial.println("[DisplayDriver] CrowPanel Advance 5.0 (800x480 RGB + 0x30 BL/AMP + GT911) ready.");
     return true;
 }
 
@@ -235,6 +238,10 @@ void setBrightness(uint8_t level) {
         );
     }
     sendCtrlByte(ctrlVal);
+}
+
+void setAmpEnabled(bool enable) {
+    sendCtrlByte(enable ? kAmpEnableVal : kAmpDisableVal);
 }
 
 }  // namespace DisplayDriver

@@ -36,12 +36,12 @@ bool AppConfig::load(StorageManager& storage) {
     resetDefaults();
 
     if (!storage.isMounted()) {
-        Serial.println("[CFG] SD not mounted; using built-in defaults (role=player).");
+        Serial.println("[CFG] LittleFS not mounted; using built-in defaults (role=player).");
         return false;
     }
 
     if (!storage.exists(kConfigFilePath)) {
-        Serial.println("[CFG] /config.ini missing; creating starter template on SD...");
+        Serial.println("[CFG] /config.ini missing; creating starter template on LittleFS...");
         return save(storage);
     }
 
@@ -89,7 +89,7 @@ bool AppConfig::load(StorageManager& storage) {
 
 bool AppConfig::save(StorageManager& storage) const {
     if (!storage.isMounted()) {
-        Serial.println("[CFG] ERROR: Cannot save /config.ini; SD not mounted.");
+        Serial.println("[CFG] ERROR: Cannot save /config.ini; LittleFS not mounted.");
         return false;
     }
 

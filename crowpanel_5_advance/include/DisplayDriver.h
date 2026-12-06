@@ -18,7 +18,7 @@ constexpr int     PIN_I2C_SCL       = 16;
 constexpr int     PIN_TOUCH_WAKE    = 1;
 constexpr int     PIN_TOUCH_INT     = -1;
 constexpr int     PIN_TOUCH_RST     = -1;
-constexpr uint8_t I2C_ADDR_CTRL     = 0x30;  // STC8H1K28 backlight & buzzer controller
+constexpr uint8_t I2C_ADDR_CTRL     = 0x30;  // STC8H1K28 backlight, buzzer & amp controller
 constexpr uint8_t I2C_ADDR_GT911    = 0x5D;  // GT911 capacitive touch controller
 
 class CrowPanel5LGFX : public lgfx::LGFX_Device {
@@ -31,7 +31,7 @@ private:
     lgfx::Touch_GT911 _touchInstance;
 };
 
-// Initializes I2C backlight controller (0x30), RGB panel, GT911 touch, and PSRAM LVGL buffers
+// Initializes I2C backlight/amp controller (0x30), RGB panel, GT911 touch, and PSRAM LVGL buffers
 bool init();
 
 // Must be called regularly in loop() to service LVGL timers & rendering
@@ -39,5 +39,9 @@ void tick();
 
 // Sets display backlight brightness (0 = off, 255 = max brightness)
 void setBrightness(uint8_t level);
+
+// Gates the onboard I2S speaker amplifier via STC8H1K28 (0x30): 248 = ON, 249 = OFF.
+// Call exclusively from the main loop() thread (matches sunkpint::AmpGateCallback).
+void setAmpEnabled(bool enable);
 
 }  // namespace DisplayDriver
