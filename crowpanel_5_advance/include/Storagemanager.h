@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <SPI.h>
 #include <cstddef>
 #include <cstdint>
 #include <freertos/FreeRTOS.h>
@@ -10,15 +9,7 @@
 
 namespace sunkpint {
 
-// CrowPanel Advance 5.0 verified microSD SPI pins (DIP switch set to 1 0 TF mode)
-constexpr int8_t kSdMosiPin = 6;
-constexpr int8_t kSdMisoPin = 4;
-constexpr int8_t kSdSckPin = 5;
-constexpr int8_t kSdCsPin = 0;
-
-constexpr uint32_t kSdSpiFreqFastHz = 20000000;
-constexpr uint32_t kSdSpiFreqSafeHz = 4000000;
-constexpr size_t kMaxSdPathLen = 120;
+constexpr size_t kMaxStoragePathLen = 120;
 
 class StorageManager {
 public:
@@ -28,6 +19,7 @@ public:
     StorageManager(const StorageManager&) = delete;
     StorageManager& operator=(const StorageManager&) = delete;
 
+    // Mounts internal 16MB LittleFS partition (auto-formats on first flash).
     bool begin();
     void end();
 
@@ -49,7 +41,7 @@ public:
     bool readJsonFile(const char* path, JsonDocument& outDoc) const;
     bool writeJsonFileAtomic(const char* path, const JsonDocument& doc);
 
-    // Exposed so AudioEngine / OTA tasks can safely serialize SD SPI access.
+    // Exposed so AudioEngine / OTA tasks can safely serialize LittleFS access.
     SemaphoreHandle_t getBusMutex() const;
 
 private:
@@ -57,7 +49,6 @@ private:
     void unlockBus() const;
     static bool buildTempPath(const char* path, char* outTmp, size_t outSize);
 
-    SPIClass sdSpi_;
     mutable SemaphoreHandle_t mutex_;
     bool mounted_;
 };

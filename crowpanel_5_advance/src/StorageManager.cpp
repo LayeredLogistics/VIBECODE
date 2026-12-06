@@ -1,6 +1,6 @@
 #include "StorageManager.h"
 
-#include <SD.h>
+#include <LittleFS.h>
 #include <cstdio>
 #include <cstring>
 
@@ -20,8 +20,7 @@ constexpr const char* kGameDirectories[] = {
 
 }  // namespace
 
-StorageManager::StorageManager()
-    : sdSpi_(HSPI), mutex_(nullptr), mounted_(false) {}
+StorageManager::StorageManager() : mutex_(nullptr), mounted_(false) {}
 
 StorageManager::~StorageManager() {
     end();
@@ -39,7 +38,7 @@ bool StorageManager::begin() {
     if (mutex_ == nullptr) {
         mutex_ = xSemaphoreCreateMutex();
         if (mutex_ == nullptr) {
-            Serial.println("[SD] ERROR: Failed to create SPI bus mutex.");
+            Serial.println("[FS] ERROR: Failed to create LittleFS mutex.");
             return false;
         }
     }
@@ -48,38 +47,18 @@ bool StorageManager::begin() {
         return false;
     }
 
-    pinMode(kSdCsPin, OUTPUT);
-    digitalWrite(kSdCsPin, HIGH);
-    sdSpi_.begin(kSdSckPin, kSdMisoPin, kSdMosiPin, kSdCsPin);
-
-    bool ok = SD.begin(kSdCsPin, sdSpi_, kSdSpiFreqFastHz, "/sd", 8);
-    if (!ok) {
-        Serial.println("[SD] 20MHz mount failed; retrying at 4MHz...");
-        SD.end();
-        ok = SD.begin(kSdCsPin, sdSpi_, kSdSpiFreqSafeHz, "/sd", 8);
-    }
-
-    if (!ok) {
-        Serial.println("[SD] ERROR: Mount failed. Verify card inserted & DIP switch = 1 0.");
-        mounted_ = false;
-        unlockBus();
-        return false;
-    }
-
-    const uint8_t cardType = SD.cardType();
-    if (cardType == CARD_NONE) {
-        Serial.println("[SD] ERROR: No microSD card detected.");
-        SD.end();
+    // formatOnFail = true formats the 6.87MB spiffs partition on first flash
+    if (!LittleFS.begin(true)) {
+        Serial.println("[FS] ERROR: LittleFS mount/format failed.");
         mounted_ = false;
         unlockBus();
         return false;
     }
 
     mounted_ = true;
-    const uint64_t mbTotal = SD.totalBytes() / (1024ULL * 1024ULL);
-    const uint64_t mbUsed = SD.usedBytes() / (1024ULL * 1024ULL);
-    Serial.printf("[SD] Mounted OK (type=%u, %llu/%llu MB used)\n",
-                  static_cast<unsigned>(cardType), mbUsed, mbTotal);
+    const uint64_t kbTotal = LittleFS.totalBytes() / 1024ULL;
+    const uint64_t kbUsed  = LittleFS.usedBytes() / 1024ULL;
+    Serial.printf("[FS] LittleFS mounted OK (%llu/%llu KB used)\n", kbUsed, kbTotal);
 
     unlockBus();
     return ensureGameDirectories();
@@ -90,8 +69,7 @@ void StorageManager::end() {
         return;
     }
     if (lockBus()) {
-        SD.end();
-        sdSpi_.end();
+        LittleFS.end();
         mounted_ = false;
         unlockBus();
     }
@@ -105,7 +83,7 @@ uint64_t StorageManager::totalBytes() const {
     if (!mounted_ || !lockBus()) {
         return 0;
     }
-    const uint64_t bytes = SD.totalBytes();
+    const uint64_t bytes = LittleFS.totalBytes();
     unlockBus();
     return bytes;
 }
@@ -114,7 +92,7 @@ uint64_t StorageManager::usedBytes() const {
     if (!mounted_ || !lockBus()) {
         return 0;
     }
-    const uint64_t bytes = SD.usedBytes();
+    const uint64_t bytes = LittleFS.usedBytes();
     unlockBus();
     return bytes;
 }
@@ -126,7 +104,7 @@ bool StorageManager::exists(const char* path) const {
     if (!lockBus()) {
         return false;
     }
-    const bool found = SD.exists(path);
+    const bool found = LittleFS.exists(path);
     unlockBus();
     return found;
 }
@@ -140,10 +118,10 @@ bool StorageManager::ensureDir(const char* path) {
     }
 
     bool ok = true;
-    if (!SD.exists(path)) {
-        ok = SD.mkdir(path);
+    if (!LittleFS.exists(path)) {
+        ok = LittleFS.mkdir(path);
         if (!ok) {
-            Serial.printf("[SD] ERROR: Failed to create directory %s\n", path);
+            Serial.printf("[FS] ERROR: Failed to create directory %s\n", path);
         }
     }
     unlockBus();
@@ -167,7 +145,7 @@ bool StorageManager::removeFile(const char* path) {
     if (!lockBus()) {
         return false;
     }
-    const bool ok = !SD.exists(path) || SD.remove(path);
+    const bool ok = !LittleFS.exists(path) || LittleFS.remove(path);
     unlockBus();
     return ok;
 }
@@ -185,7 +163,7 @@ size_t StorageManager::readTextFile(const char* path, char* outBuf, size_t maxLe
         return 0;
     }
 
-    File file = SD.open(path, FILE_READ);
+    File file = LittleFS.open(path, FILE_READ);
     if (!file || file.isDirectory()) {
         if (file) {
             file.close();
@@ -206,7 +184,7 @@ bool StorageManager::writeTextFileAtomic(const char* path, const char* data, siz
         return false;
     }
 
-    char tmpPath[kMaxSdPathLen + 5];
+    char tmpPath[kMaxStoragePathLen + 5];
     if (!buildTempPath(path, tmpPath, sizeof(tmpPath))) {
         return false;
     }
@@ -214,13 +192,13 @@ bool StorageManager::writeTextFileAtomic(const char* path, const char* data, siz
         return false;
     }
 
-    if (SD.exists(tmpPath)) {
-        SD.remove(tmpPath);
+    if (LittleFS.exists(tmpPath)) {
+        LittleFS.remove(tmpPath);
     }
 
-    File file = SD.open(tmpPath, FILE_WRITE);
+    File file = LittleFS.open(tmpPath, FILE_WRITE);
     if (!file) {
-        Serial.printf("[SD] ERROR: Cannot open temp file %s\n", tmpPath);
+        Serial.printf("[FS] ERROR: Cannot open temp file %s\n", tmpPath);
         unlockBus();
         return false;
     }
@@ -230,26 +208,23 @@ bool StorageManager::writeTextFileAtomic(const char* path, const char* data, siz
     file.close();
 
     if (written != len) {
-        Serial.printf("[SD] ERROR: Short write to %s (%u/%u)\n",
+        Serial.printf("[FS] ERROR: Short write to %s (%u/%u)\n",
                       tmpPath, static_cast<unsigned>(written), static_cast<unsigned>(len));
-        SD.remove(tmpPath);
+        LittleFS.remove(tmpPath);
         unlockBus();
         return false;
     }
 
-    if (SD.exists(path) && !SD.remove(path)) {
-        Serial.printf("[SD] ERROR: Failed removing old file %s\n", path);
-        SD.remove(tmpPath);
+    if (LittleFS.exists(path) && !LittleFS.remove(path)) {
+        LittleFS.remove(tmpPath);
         unlockBus();
         return false;
     }
 
-    const bool renamed = SD.rename(tmpPath, path);
+    const bool renamed = LittleFS.rename(tmpPath, path);
     if (!renamed) {
-        Serial.printf("[SD] ERROR: Failed renaming %s -> %s\n", tmpPath, path);
-        SD.remove(tmpPath);
+        LittleFS.remove(tmpPath);
     }
-
     unlockBus();
     return renamed;
 }
@@ -263,7 +238,7 @@ bool StorageManager::readJsonFile(const char* path, JsonDocument& outDoc) const 
         return false;
     }
 
-    File file = SD.open(path, FILE_READ);
+    File file = LittleFS.open(path, FILE_READ);
     if (!file || file.isDirectory()) {
         if (file) {
             file.close();
@@ -277,7 +252,7 @@ bool StorageManager::readJsonFile(const char* path, JsonDocument& outDoc) const 
     unlockBus();
 
     if (err) {
-        Serial.printf("[SD] JSON parse error in %s: %s\n", path, err.c_str());
+        Serial.printf("[FS] JSON parse error in %s: %s\n", path, err.c_str());
         return false;
     }
     return true;
@@ -288,7 +263,7 @@ bool StorageManager::writeJsonFileAtomic(const char* path, const JsonDocument& d
         return false;
     }
 
-    char tmpPath[kMaxSdPathLen + 5];
+    char tmpPath[kMaxStoragePathLen + 5];
     if (!buildTempPath(path, tmpPath, sizeof(tmpPath))) {
         return false;
     }
@@ -296,13 +271,12 @@ bool StorageManager::writeJsonFileAtomic(const char* path, const JsonDocument& d
         return false;
     }
 
-    if (SD.exists(tmpPath)) {
-        SD.remove(tmpPath);
+    if (LittleFS.exists(tmpPath)) {
+        LittleFS.remove(tmpPath);
     }
 
-    File file = SD.open(tmpPath, FILE_WRITE);
+    File file = LittleFS.open(tmpPath, FILE_WRITE);
     if (!file) {
-        Serial.printf("[SD] ERROR: Cannot open JSON temp file %s\n", tmpPath);
         unlockBus();
         return false;
     }
@@ -312,22 +286,21 @@ bool StorageManager::writeJsonFileAtomic(const char* path, const JsonDocument& d
     file.close();
 
     if (written == 0) {
-        SD.remove(tmpPath);
+        LittleFS.remove(tmpPath);
         unlockBus();
         return false;
     }
 
-    if (SD.exists(path) && !SD.remove(path)) {
-        SD.remove(tmpPath);
+    if (LittleFS.exists(path) && !LittleFS.remove(path)) {
+        LittleFS.remove(tmpPath);
         unlockBus();
         return false;
     }
 
-    const bool renamed = SD.rename(tmpPath, path);
+    const bool renamed = LittleFS.rename(tmpPath, path);
     if (!renamed) {
-        SD.remove(tmpPath);
+        LittleFS.remove(tmpPath);
     }
-
     unlockBus();
     return renamed;
 }
@@ -350,7 +323,7 @@ void StorageManager::unlockBus() const {
 }
 
 bool StorageManager::buildTempPath(const char* path, char* outTmp, size_t outSize) {
-    if (path == nullptr || outTmp == nullptr || std::strlen(path) > kMaxSdPathLen) {
+    if (path == nullptr || outTmp == nullptr || std::strlen(path) > kMaxStoragePathLen) {
         return false;
     }
     const int n = std::snprintf(outTmp, outSize, "%s.tmp", path);
