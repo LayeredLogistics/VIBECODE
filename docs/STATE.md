@@ -2,12 +2,16 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phases 1–2 Complete & Goals 3.1–3.2 Hardware-Verified.** CrowPanel Advance 5.0 runs the dark-fantasy Tavern (*The Rusty Tankard*) and full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (animated BFS tap-to-move pathfinding, Torch fuel pips, procedural room breaches, and blind/shuffled 3-choice d20 encounters), animated tactile `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
+**Status:** **Phases 1–2 Complete & Goals 3.1–3.3 Hardware-Verified.** CrowPanel Advance 5.0 runs the dark-fantasy Tavern (*The Rusty Tankard*) and full-bleed `800x316` Dungeon stage (`792x308` RGB565 PSRAM `IsoRenderer` with `144x58` px tiles, radial torch fog-of-war, Ale Stop shrine, floating popups, screen-shake, and floating HUD pills), `ExplorationEngine` (BFS pathfinding, Torch fuel pips, procedural room breaches, blind/shuffled 3-choice d20 encounters), `CombatEngine` (armed-card targeting, direct tap-to-cast, block/heal/knockback/AoE, pit/trap combos, enemy turn AI, room-clear rewards), animated `CardWidget` hand cards, PSRAM `GameData`, debounced `/config.ini` class persistence, live PCF8563 RTC clock, Core 0 I2S audio, **SYS** Diagnostics modal, and Serial CLI.
 
 ## Exact Next Task
-> **Phase 3 — Goal 3.3 (5x4 Card Combat & Juice — `CombatEngine.h/.cpp`):**
-> 1. Implement `CombatEngine` for turn-based 5x4 tactical card combat: arming an `Attack`/`Utility`/`Defense` card highlights valid targets in range on the isometric grid, tapping a target (or confirming cast) spends AP, resolves damage/block/knockback/AoE (including pushing foes into spike traps, ale spills, or bottomless pits), and triggers floating damage popups, screen-shake, and I2S combat SFX.
-> 2. Wire enemy turn AI on **END TURN** (monsters step toward hero via BFS and strike if adjacent), monster death + gold drops, and room-clear rewards.
+> **Phase 3 — Goal 3.4 (Walk-of-Shame Knockout System):**
+> 1. Implement progressive knockout Strikes 1–4+ (`WalkOfShame` state + Tavern **WALK OF SHAME** dock card & modal):
+>    - **Strike 1:** Wake in Tavern at 50% HP, lose 15% unbanked gold, inject 1 Cursed Trait Card from `GameData` into the Dungeon hand.
+>    - **Strike 2:** Confiscate bonus loot, set battered/black-eye flag, +25% Tavern shop surcharge.
+>    - **Strike 3:** Enable glowing **Dunce Cap** on the hero sprite (`IsoEntity::dunceCap = true`) and drop max AP `6 -> 5` until floor clear or bail.
+>    - **Strike 4+:** Stacking **Soul-Debt** requiring Penance/bail to clear.
+> 2. Wire a **Walk-of-Shame Recap Modal** on KO, live Dunce Cap rendering on the isometric stage, and Serial `KO` / `PENANCE` commands for fast hardware verification.
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
@@ -19,8 +23,9 @@
 - [x] **Goal 2.1 — Dark-Fantasy Tavern/Dungeon LVGL Shell Verified:** `UiTheme.h/.cpp` and `UiShell.h/.cpp` with locked `800x480` layout, GT911 single-touch sizing (`>= 56x56` px), and pop-over **SYS** Diagnostics modal.
 - [x] **Goal 2.2 — 8-Class Data Engine & Persistent Class Selection Verified:** `GameData.h/.cpp`, `GameDataDefaults.h/.cpp`, PSRAM `GameDatabase` + ArduinoJson v7 allocator, LittleFS auto-seeding, live **NEXT CLASS** cycling + 2.5 s debounced `/config.ini` persistence.
 - [x] **Goal 2.3 — Animated Tactile Cards Verified:** `CardWidget.h/.cpp` (`180x104` cards, rarity glow, kind accents, AP affordability dimming, lift/cast/discard/draw animations, Arm → Card Detail Modal, live AP tracking).
-- [x] **Goal 3.1 — PSRAM 2.5D Isometric Stage Verified:** `IsoRenderer.h/.cpp` mounted in full-bleed `800x316` Dungeon viewport (`792x308` RGB565 PSRAM canvas, ~476 KB; `144x58` px diamonds with `14 px` extrusions), radial torch fog-of-war + warm hero halo, stone pillars/doors/chests/traps/ale spills/pits/Ale Stop keg shrine, hero & monster tokens with HP bars, floating popups + ±4 px screen-shake, floating Dungeon HUD pills + context-sensitive `END TURN`/`ALE STOP` button, and Serial `FOG`/`ROOM` CLI.
-- [x] **Goal 3.2 — Exploration, BFS Pathfinding & Blind d20 Encounters Verified:** `ExplorationEngine.h/.cpp` integrated into `UiShell` & `main.cpp` with zero-heap BFS pathfinding (`160 ms/step` animated walking), Torch fuel pips (`0–8` scaling radius `1–3`), doorway breach transitions into procedural 5x4 rooms (scaling `floorNum`/`roomNum` + random Ale Stop spawns), 6-event 3-choice blind d20 encounters (hidden DCs, uniform button styling, Fisher-Yates shuffled choice order, class `d20Bonus` roll resolution), and Serial `BREACH`/`ROLL` CLI.
+- [x] **Goal 3.1 — PSRAM 2.5D Isometric Stage Verified:** `IsoRenderer.h/.cpp` mounted in full-bleed `800x316` Dungeon viewport (`792x308` RGB565 PSRAM canvas, ~476 KB; `144x58` px diamonds with `14 px` extrusions), radial torch fog-of-war + warm hero halo, props/Ale Stop shrine, hero & monster tokens with HP bars, floating popups + ±4 px screen-shake, floating Dungeon HUD pills + context-sensitive `END TURN`/`ALE STOP` button, and Serial `FOG`/`ROOM` CLI.
+- [x] **Goal 3.2 — Exploration, BFS Pathfinding & Blind d20 Encounters Verified:** `ExplorationEngine.h/.cpp` integrated with zero-heap BFS pathfinding (`160 ms/step`), Torch fuel pips (`0–8` scaling radius `1–3`), doorway breach transitions into procedural 5x4 rooms with random Ale Stop spawns, 6-event 3-choice blind d20 encounters (hidden DCs, uniform buttons, Fisher-Yates shuffled order, class `d20Bonus`), and Serial `BREACH`/`ROLL` CLI.
+- [x] **Goal 3.3 — 5x4 Card Combat & Juice Verified:** `CombatEngine.h/.cpp` integrated with armed-card crimson/emerald target highlights, direct tap-monster-to-cast + modal auto-target, Defense block (`BLK`), Utility heal/charge, directional knockback (wall/pillar slam `+2`, spike trap `+4`, pit instant-kill), monster death + gold drops, room-clear `+20G` reward, enemy turn AI on **END TURN**, floating popups, screen-shake, and KO return-to-Tavern hook.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -51,7 +56,7 @@
 ### Phase 3: 2.5D Isometric Dungeon & Tactical Combat (Solo Loop)
 - [x] **Goal 3.1 — PSRAM 2.5D Isometric Stage:** Verified on hardware (`IsoRenderer` `792x308` full-bleed PSRAM canvas, `144x58` px tiles, fog-of-war, Ale Stop shrine, popups, screen-shake, floating HUD).
 - [x] **Goal 3.2 — Exploration & Blind d20 Encounters:** Verified on hardware (`ExplorationEngine` BFS pathfinding, Torch fuel pips, procedural room breaches, blind & shuffled 3-choice d20 encounters).
-- [ ] **Goal 3.3 — 5x4 Card Combat & Juice:** Implement `CombatEngine` (6 AP/turn, card targeting, traps/knockbacks, enemy turn AI, damage popups, screen shake).
+- [x] **Goal 3.3 — 5x4 Card Combat & Juice:** Verified on hardware (`CombatEngine` armed-card target highlights, tap-to-cast, block/heal/knockback/pit/trap combos, enemy turn AI, room-clear rewards).
 - [ ] **Goal 3.4 — Walk-of-Shame Knockout System:** Implement Strikes 1-4+ (Cursed Trait Cards, confiscated loot, black-eye portrait, Dunce Cap sprite, AP drop, Soul-Debt).
 
 ### Phase 4: Tavern Hub & Persistent Saves
