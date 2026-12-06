@@ -19,6 +19,9 @@ struct AppConfigData {
     uint8_t seatId = 1;  // 0 = Desk Master, 1..8 = Player seats
     char deviceName[32] = "Dungeoneer-1";
 
+    // Persistent player selection (matches GameData ClassDef::id)
+    char starterClass[24] = "keg_knight";
+
     // Home Wi-Fi credentials (populated via config.ini or future captive portal)
     char wifiSsid[64] = "";
     char wifiPass[64] = "";
@@ -56,6 +59,9 @@ public:
 
     const AppConfigData& data() const;
     AppConfigData& mutableData();
+
+    // Updates starterClass if non-empty and changed. Returns true when modified.
+    bool setStarterClass(const char* classId);
 
     bool isMaster() const;
     const char* roleName() const;

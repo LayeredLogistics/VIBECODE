@@ -34,7 +34,7 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - **RGB565 Panel Bus:** `B0..B4 = 21, 47, 48, 45, 38`, `G0..G5 = 9, 10, 11, 12, 13, 14`, `R0..R4 = 7, 17, 18, 3, 46`, `DE=42`, `VSYNC=41`, `HSYNC=40`, `PCLK=39`, `freq_write = 14000000`.
   - **Never** assign touch reset to `GPIO38` (active RGB Blue bit `B4`) or backlight PWM to `GPIO2`.
   - **PSRAM Allocation:** Allocate LVGL v8.4 double draw buffers (`800x60` x 2), `GameDatabase` (`GameData`) and ArduinoJson v7 parse scratchpads, isometric tile atlases, world state arrays, and streamed AI voice buffers in PSRAM (`ps_malloc`), never internal SRAM.
-  - **Internal Storage (`LittleFS`):** Serialized via `StorageManager` FreeRTOS mutex with atomic `.tmp` + `rename` writes to prevent flash corruption.
+  - **Internal Storage (`LittleFS`) & MSPI Bus Discipline:** Serialized via `StorageManager` FreeRTOS mutex with atomic `.tmp` + `rename` writes to prevent flash corruption. Because QIO Flash and Octal PSRAM share the ESP32-S3 MSPI bus, **never** write to LittleFS synchronously inside an LVGL touch callback—debounce/defer flash writes in `loop()` while audio is idle so sector erases never starve the RGB LCD GDMA FIFO.
   - **Single-Touch UX & Locked 800x480 Shell (`UiTheme` + `UiShell`):** GT911 is single-touch—no dual-thumb virtual joysticks, minimum `>= 56x56` px buttons. Screen zones are locked to `800x44` top status bar (role/seat, vitals, `HH:MM:SS` RTC), `560x316` center stage (`536x236` inner viewport exposed via `UiShell::stageContainer()` for `IsoRenderer`), `240x316` right context panel (inspector + mode/audio/SYS buttons), `800x120` bottom dock (`4` x `180x104` cards), and a pop-over **SYS** Hardware Diagnostics modal.
 
 ## 3. Optional Satellite Node: Heltec V4 R8 (RF / Off-Grid Bridge)
@@ -58,7 +58,7 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - Synthesizes 24 kHz mono WAV/compressed NPC and narrator voice clips (`gemini-3.8-flash-tts`), streamed into player PSRAM for instant I2S playback with local LittleFS SFX fallback when offline.
 
 ## 5. Game Systems (Data-Driven on `littlefs:/game_data/`)
-- **PSRAM Data Engine (`GameData` + `GameDataDefaults`):** Auto-seeds `/game_data/{classes,cards,monsters,curses}.json` from Flash `.rodata` on first boot (atomic LittleFS writes) and parses all packs into a PSRAM-allocated `GameDatabase` (`8` starter classes, `39` cards including `3` Mischief and `4` Curse cards, `8` monsters, `4` knockout strikes) ready for Tier-1 Content OTA overrides.
+- **PSRAM Data Engine (`GameData` + `GameDataDefaults`):** Auto-seeds `/game_data/{classes,cards,monsters,curses}.json` from Flash `.rodata` on first boot (atomic LittleFS writes) and parses all packs into a PSRAM-allocated `GameDatabase` (`8` starter classes, `39` cards including `3` Mischief and `4` Curse cards, `8` monsters, `4` knockout strikes) ready for Tier-1 Content OTA overrides. Active `starter_class` persists in `/config.ini` via debounced writes.
 - **8 Starter Classes (`classes.json`):** Keg-Knight, Hex-Slinger, Back-Alley Bastard, Plague-Barber, Tax-Collector, Barrel-Mancer, Doom-Bard, Feral Janitor.
 - **Core Loop:** *The Rusty Tankard* Tavern Hub (Bounty Board, Forge, Gossip) -> 2.5D Isometric Delving (fog-of-war, traps, d20 skill checks) -> 5x4 Tactical Card Combat (4-card hand, 6 AP/turn) + remote *Mischief Cards* (*Suddenly, Bees!*, *Buttered Floor*, *Mystery Meat*).
 - **Progressive Knockout ("Walk of Shame"):**
@@ -74,3 +74,4 @@ All units (1 Desk Master + up to 8 Player Handhelds) flash the exact same `crowp
   - Root `platformio.ini` uses `src_dir = .`, `default_envs = crowpanel_5_advance`, `partitions_sunkpint_16mb.csv`, and `-Iinclude` so LVGL v8.4 resolves root `include/lv_conf.h` cleanly on Windows.
   - CrowPanel Advance 5.0 uses DIP `0 0` (`mic&spk`), `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0), `freq_write = 14000000`, and I2C `GPIO15`/`GPIO16` for backlight/amp `0x30` + RTC `0x51` + GT911 `0x5D`.
   - Audio I2S uses modern ESP-IDF `<driver/i2s_std.h>` with `constexpr auto kI2sPort = I2S_NUM_0;` (legacy `<driver/i2s.h>` and `i2s_port_t` do not exist in this toolchain). Never call `Wire` from the Core 0 audio task; gate `0x30` only via Core 1 `AudioEngine::tick()`.
+  - Never perform synchronous LittleFS writes inside LVGL touch callbacks; debounce/defer flash writes in `loop()` to prevent MSPI PSRAM stalls and RGB565 scanline glitches.

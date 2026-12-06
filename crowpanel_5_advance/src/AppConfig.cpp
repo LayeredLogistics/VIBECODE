@@ -108,6 +108,9 @@ bool AppConfig::save(StorageManager& storage) const {
         "seat_id=%u\n"
         "device_name=%s\n"
         "\n"
+        "[player]\n"
+        "starter_class=%s\n"
+        "\n"
         "[wifi]\n"
         "wifi_ssid=%s\n"
         "wifi_pass=%s\n"
@@ -136,6 +139,7 @@ bool AppConfig::save(StorageManager& storage) const {
         roleName(),
         static_cast<unsigned>(data_.seatId),
         data_.deviceName,
+        data_.starterClass,
         data_.wifiSsid,
         data_.wifiPass,
         data_.mqttHost,
@@ -175,6 +179,17 @@ AppConfigData& AppConfig::mutableData() {
     return data_;
 }
 
+bool AppConfig::setStarterClass(const char* classId) {
+    if (classId == nullptr || classId[0] == '\0') {
+        return false;
+    }
+    if (equalsIgnoreCase(data_.starterClass, classId)) {
+        return false;
+    }
+    copySafe(data_.starterClass, sizeof(data_.starterClass), classId);
+    return true;
+}
+
 bool AppConfig::isMaster() const {
     return data_.role == DeviceRole::kMaster;
 }
@@ -184,8 +199,11 @@ const char* AppConfig::roleName() const {
 }
 
 void AppConfig::logSummary() const {
-    Serial.printf("[CFG] Role=%s | Seat=%u | Name=%s\n",
-                  roleName(), static_cast<unsigned>(data_.seatId), data_.deviceName);
+    Serial.printf("[CFG] Role=%s | Seat=%u | Name=%s | Class=%s\n",
+                  roleName(),
+                  static_cast<unsigned>(data_.seatId),
+                  data_.deviceName,
+                  data_.starterClass[0] ? data_.starterClass : "<unset>");
     Serial.printf("[CFG] WiFi=%s (%s) | MQTT=%s:%u (prefix=%s)\n",
                   data_.wifiSsid[0] ? data_.wifiSsid : "<unset>",
                   data_.wifiPass[0] ? "pass set" : "no pass",
@@ -211,6 +229,12 @@ bool AppConfig::applyKeyValue(const char* key, const char* value) {
     }
     if (equalsIgnoreCase(key, "device_name")) {
         copySafe(data_.deviceName, sizeof(data_.deviceName), value);
+        return true;
+    }
+    if (equalsIgnoreCase(key, "starter_class")) {
+        if (value != nullptr && value[0] != '\0') {
+            copySafe(data_.starterClass, sizeof(data_.starterClass), value);
+        }
         return true;
     }
     if (equalsIgnoreCase(key, "wifi_ssid")) {

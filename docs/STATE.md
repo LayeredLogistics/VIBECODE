@@ -2,7 +2,7 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phase 1 Complete & Goals 2.1–2.2 Hardware-Verified.** CrowPanel Advance 5.0 is running the dark-fantasy Tavern (*The Rusty Tankard*) and Dungeon LVGL v8.4 shell (`UiTheme` + `UiShell`) backed by `GameData` (PSRAM-allocated database auto-seeding and loading 8 starter classes, 39 cards, 8 monsters, and 4 Walk-of-Shame curses from `littlefs:/game_data/*.json`), with live `HH:MM:SS` PCF8563 RTC clock, tactile Core 0 I2S audio, `/config.ini`, **SYS** Hardware Diagnostics modal, and Serial CLI.
+**Status:** **Phase 1 Complete & Goals 2.1–2.2 Hardware-Verified.** CrowPanel Advance 5.0 is running the dark-fantasy Tavern (*The Rusty Tankard*) and Dungeon LVGL v8.4 shell (`UiTheme` + `UiShell`) backed by `GameData` (PSRAM-allocated database auto-seeding and loading 8 starter classes, 39 cards, 8 monsters, and 4 Walk-of-Shame curses from `littlefs:/game_data/*.json`), reboot-persistent `starter_class` in `/config.ini` via 2.5 s debounced saves, live `HH:MM:SS` PCF8563 RTC clock, tactile Core 0 I2S audio, **SYS** Hardware Diagnostics modal, and Serial CLI.
 
 ## Exact Next Task
 > **Phase 2 — Goal 2.3 (Animated Tactile Cards — `CardWidget.h/.cpp`):**
@@ -17,7 +17,7 @@
 - [x] **Goal 1.2 — PSRAM Display, Touch & RTC Verified:** `DisplayDriver.h/.cpp` (`DIS02050A` RGB565 @ 14 MHz PCLK, `0x30` backlight + amp gate, GT911 `0x5D`, dual PSRAM LVGL v8.4 buffers `800x60` x 2) and `RtcClock.h/.cpp` (PCF8563/BM8563 `0x51`, `VL=0` verified across power cycles, live HUD clock, Serial `TIME`/`I2CSCAN` CLI).
 - [x] **Goal 1.3 — Non-Blocking I2S Audio Engine Verified:** `AudioEngine.h/.cpp` running on dedicated Core 0 FreeRTOS task via modern ESP-IDF `<driver/i2s_std.h>` (`DOUT=4, BCLK=5, LRC=6`), main-loop `0x30` amp gate (`248` ON / `249` OFF with 500 ms idle-off), LittleFS 16-bit WAV streaming, PSRAM 24 kHz mono PCM playback, volume/mute controls, and Serial `BEEP`/`VOL`/`MUTE`/`PLAY`/`STOP` CLI.
 - [x] **Goal 2.1 — Dark-Fantasy Tavern/Dungeon LVGL Shell Verified:** `UiTheme.h/.cpp` and `UiShell.h/.cpp` verified on hardware with locked `800x480` four-zone layout (`800x44` top bar, `560x316` center stage with `536x236` viewport, `240x316` right inspector/controls, `800x120` 4-card `180x104` bottom dock), GT911 single-touch sizing (`>= 56x56` px), tactile I2S audio cues, pop-over **SYS** Hardware Diagnostics modal, and Serial `MODE`/`DIAG` CLI.
-- [x] **Goal 2.2 — 8-Class Data Engine Verified:** `GameData.h/.cpp` and `GameDataDefaults.h/.cpp` verified on hardware—allocates `GameDatabase` in PSRAM, parses via a PSRAM-backed ArduinoJson v7 allocator, auto-seeds missing `/game_data/{classes,cards,monsters,curses}.json` atomically on LittleFS (8 classes, 39 cards, 8 monsters, 4 Walk-of-Shame curses), wires live **NEXT CLASS** cycling and 4-card starter hands into `UiShell`, displays pack counts in **SYS**, and adds Serial `CLASS`/`DECK`/`RESEED` CLI.
+- [x] **Goal 2.2 — 8-Class Data Engine & Persistent Class Selection Verified:** `GameData.h/.cpp`, `GameDataDefaults.h/.cpp`, and `[player] starter_class` in `AppConfig.h/.cpp` verified on hardware—allocates `GameDatabase` in PSRAM, parses via a PSRAM-backed ArduinoJson v7 allocator, auto-seeds missing `/game_data/{classes,cards,monsters,curses}.json` atomically on LittleFS (8 classes, 39 cards, 8 monsters, 4 Walk-of-Shame curses), wires live **NEXT CLASS** cycling + 2.5 s debounced `/config.ini` persistence and 4-card starter hands into `UiShell`, displays pack counts in **SYS**, and adds Serial `CLASS`/`DECK`/`RESEED` CLI.
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -25,6 +25,7 @@
 - **Serial Console Routing:** `crowpanel_5_advance` MUST use `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0); `heltec_v4_r8` keeps `-DARDUINO_USB_CDC_ON_BOOT=1`.
 - **LVGL v8.4 & Include Path:** `lvgl/lvgl@^8.4.0` is pinned; `-Iinclude` is mandatory in `[env:crowpanel_5_advance]` so LVGL resolves root `include/lv_conf.h`.
 - **ESP-IDF I2S Driver API:** Installed Arduino-ESP32 toolchain uses modern `<driver/i2s_std.h>` (no legacy `<driver/i2s.h>`, and `I2S_NUM_0` is not typed `i2s_port_t`—keep `constexpr auto kI2sPort = I2S_NUM_0;`). Never touch `Wire` from the Core 0 audio task; always gate `0x30` via `AudioEngine::tick()` on Core 1.
+- **MSPI Flash/PSRAM RGB Anti-Glitch Rule:** Internal QIO Flash and Octal PSRAM share the ESP32-S3 MSPI bus; LittleFS sector erases stall PSRAM reads and can shift the RGB565 GDMA scanline. **NEVER** write to LittleFS synchronously inside an LVGL touch callback—always debounce/defer flash writes in `loop()` (e.g., 2.5 s debounce while audio is idle) or behind scene transitions.
 - **16MB Dual-OTA + LittleFS Flash:** `partitions_sunkpint_16mb.csv` provides two 4.5 MB OTA slots (`app0`/`app1`) + ~6.87 MB LittleFS; keep `board_upload.flash_size = 16MB`, `board_upload.maximum_size = 16777216`, and `board_build.filesystem = littlefs`.
 - **CrowPanel Advance 5.0 (`DIS02050A`) I2C, RGB & I2S:**
   - I2C bus: `SDA=GPIO15`, `SCL=GPIO16` (STC8H1K28 `0x30`, PCF8563/BM8563 RTC `0x51`, GT911 `0x5D` with wake pulse `GPIO1`).
@@ -41,7 +42,7 @@
 
 ### Phase 2: Dark-Fantasy UI, 8-Class JSON Loader & Card Widgets
 - [x] **Goal 2.1 — Tavern/Dungeon LVGL Shell:** Verified on hardware (`UiTheme` + `UiShell`, `800x44` top bar, `560x316` stage, `240x316` right panel, `800x120` 4-card dock, `>= 56x56` px targets, **SYS** Diagnostics modal).
-- [x] **Goal 2.2 — 8-Class Data Engine:** Verified on hardware (`GameData` + `GameDataDefaults`, PSRAM database + ArduinoJson v7 allocator, LittleFS auto-seeding, 8 classes / 39 cards / 8 monsters / 4 curses, live class switcher & starter hands).
+- [x] **Goal 2.2 — 8-Class Data Engine:** Verified on hardware (`GameData` + `GameDataDefaults`, PSRAM database + ArduinoJson v7 allocator, LittleFS auto-seeding, 8 classes / 39 cards / 8 monsters / 4 curses, live class switcher with debounced `/config.ini` persistence & starter hands).
 - [ ] **Goal 2.3 — Animated Tactile Cards:** Build reusable `180x104` card widget with rarity glow, tap-to-inspect modal, and play/discard animation.
 
 ### Phase 3: 2.5D Isometric Dungeon & Tactical Combat (Solo Loop)

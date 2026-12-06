@@ -16,16 +16,19 @@
 
 namespace {
 
-constexpr uint32_t kHeartbeatIntervalMs = 2000;
-constexpr uint32_t kClockIntervalMs     = 1000;
-constexpr size_t   kSerialCmdBufSize    = 128;
+constexpr uint32_t kHeartbeatIntervalMs  = 2000;
+constexpr uint32_t kClockIntervalMs      = 1000;
+constexpr uint32_t kConfigSaveDebounceMs = 2500;
+constexpr size_t   kSerialCmdBufSize     = 128;
 
-uint32_t g_nodeId          = 0;
-uint16_t g_seqNum          = 0;
-uint32_t g_tapCount        = 0;
-uint32_t g_lastHeartbeatMs = 0;
-uint32_t g_lastClockMs     = 0;
-uint8_t  g_activeClassIdx  = 0;
+uint32_t g_nodeId              = 0;
+uint16_t g_seqNum              = 0;
+uint32_t g_tapCount            = 0;
+uint32_t g_lastHeartbeatMs     = 0;
+uint32_t g_lastClockMs         = 0;
+uint8_t  g_activeClassIdx      = 0;
+bool     g_configSavePending   = false;
+uint32_t g_configSaveRequestMs = 0;
 
 sunkpint::StorageManager g_storage;
 sunkpint::AppConfig      g_config;
@@ -71,6 +74,60 @@ void applyConfigAudio() {
     g_audio.setMuted(g_config.data().muted);
 }
 
+void restoreClassFromConfig() {
+    g_activeClassIdx = 0U;
+    const uint8_t total = g_gameData.classCount();
+    if (total == 0U) {
+        return;
+    }
+
+    const sunkpint::ClassDef* saved = g_gameData.findClassById(g_config.data().starterClass);
+    if (saved == nullptr) {
+        Serial.printf("[CFG] Saved starter_class '%s' not found; defaulting to %s.\n",
+                      g_config.data().starterClass,
+                      g_gameData.classAt(0U)->id);
+        return;
+    }
+
+    for (uint8_t i = 0; i < total; ++i) {
+        if (g_gameData.classAt(i) == saved) {
+            g_activeClassIdx = i;
+            Serial.printf("[CFG] Restored active class [%u/%u]: %s (%s)\n",
+                          static_cast<unsigned>(i + 1U),
+                          static_cast<unsigned>(total),
+                          saved->name,
+                          saved->id);
+            return;
+        }
+    }
+}
+
+void scheduleClassSave() {
+    g_configSavePending   = true;
+    g_configSaveRequestMs = millis();
+}
+
+void serviceDeferredConfigSave(uint32_t now) {
+    if (!g_configSavePending) {
+        return;
+    }
+    if (now - g_configSaveRequestMs < kConfigSaveDebounceMs) {
+        return;
+    }
+    if (g_audioReady && g_audio.isPlaying()) {
+        return;
+    }
+
+    g_configSavePending = false;
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    if (cls == nullptr) {
+        return;
+    }
+    if (g_config.setStarterClass(cls->id) && g_config.save(g_storage)) {
+        Serial.printf("[CFG] Persisted starter_class=%s to /config.ini\n", cls->id);
+    }
+}
+
 void refreshTopBar() {
     if (!g_displayReady) {
         return;
@@ -103,9 +160,7 @@ void refreshTopBar() {
 
 void syncActiveClassToUi() {
     const uint8_t total = g_gameData.classCount();
-    if (total == 0U) {
-        g_activeClassIdx = 0U;
-    } else if (g_activeClassIdx >= total) {
+    if (total == 0U || g_activeClassIdx >= total) {
         g_activeClassIdx = 0U;
     }
 
@@ -168,6 +223,7 @@ void refreshClockHud() {
 }
 
 void reloadAllFromFs(bool forceReseed) {
+    g_configSavePending = false;
     if (g_audioReady) {
         g_audio.stop();
     }
@@ -176,6 +232,7 @@ void reloadAllFromFs(bool forceReseed) {
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, forceReseed);
     g_config.logSummary();
+    restoreClassFromConfig();
     applyConfigBrightness();
     applyConfigAudio();
     syncActiveClassToUi();
@@ -229,6 +286,7 @@ void onShellCycleClass() {
         g_audio.playTone(620, 40);
     }
     syncActiveClassToUi();
+    scheduleClassSave();
     logActiveDeck();
     refreshDiagnosticsPanel();
 }
@@ -387,6 +445,7 @@ void handleSerialCommand(char* line) {
             if (endPtr != arg && *endPtr == '\0' && pick >= 1UL && pick <= total) {
                 g_activeClassIdx = static_cast<uint8_t>(pick - 1UL);
                 syncActiveClassToUi();
+                scheduleClassSave();
                 logActiveDeck();
             } else {
                 Serial.printf("[DATA] Usage: CLASS [1-%u]\n", static_cast<unsigned>(total));
@@ -537,6 +596,7 @@ void setup() {
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, false);
     g_config.logSummary();
+    restoreClassFromConfig();
     applyConfigBrightness();
 
     Serial.println("=== CrowPanel Advance 5.0: Starting I2S Audio Engine ===");
@@ -575,6 +635,8 @@ void loop() {
     pollSerialCli();
 
     const uint32_t now = millis();
+    serviceDeferredConfigSave(now);
+
     if (now - g_lastClockMs >= kClockIntervalMs) {
         g_lastClockMs = now;
         refreshClockHud();
