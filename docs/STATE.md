@@ -82,3 +82,47 @@
 ### Phase 7: Final Polish & Release Prep
 - [ ] **Goal 7.1 — Splash, Audio Mix & Battery UX:** Add intro splash, audio ducking, and low-battery sleep warnings.
 - [ ] **Goal 7.2 — 8-Player Stress Test & Modding Guide:** Stress-test 8 concurrent clients, verify OTA rollback, and document LittleFS content packs.
+
+
+
+
+# Project Checkpoint & Roadmap (`STATE.md`)
+
+**Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
+**Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
+**Status:** **Phases 1–4 + Goals 5.1, 5.2 & 5.3 Complete & Hardware-Verified (Zero-Jitter).** CrowPanel Advance 5.0 runs the full persistent solo/co-op loop with `12 MHz` RGB565 PCLK, `800x20` x 2 Internal DMA SRAM LVGL draw buffers, Tavern-Idle Flash Save Gate (`isSafeForFlashWrite()`), PSRAM-allocated atomic `SaveManager`, `NetBridge` Wi-Fi/SoftAP captive portal + MQTT binary frame bridge, `MasterEngine` War-Room (`role=master`), and **Goal 5.3 (`CoopEngine`)**: live drop-in `IsoEntityKind::kAlly` rendering, Tavern **MISCHIEF >** casting modal (`Suddenly, Bees!`, `Buttered Floor`, `Mystery Meat`), incoming Mischief effects with popups/shake, and `SIMALLY`/`MISCHIEF` Serial CLI commands.
+
+## Exact Next Task
+> **Phase 5 — Goal 5.4 (Two-Tier Remote Wi-Fi OTA):**
+> 1. Implement `OtaUpdater` (`OtaUpdater.h/.cpp`) supporting:
+>    - **Tier 1 (Content OTA):** Fetch `<ota_url>/manifest.json` over HTTP/HTTPS, compare per-file SHA256 hashes against local LittleFS `/game_data/*.json` packs, download updated packs into PSRAM, write atomically via `StorageManager::writeTextFileAtomic()`, and hot-reload `GameData` + `GearVault` with zero reboot.
+>    - **Tier 2 (Firmware OTA):** Download `firmware.bin` into the inactive 4.5 MB OTA slot (`app0`/`app1` in `partitions_sunkpint_16mb.csv`) via ESP32 `Update`, verify SHA256, and reboot cleanly with automatic rollback protection.
+> 2. Wire `OtaUpdater` into `main.cpp` with `OTA CHECK`, `OTA CONTENT`, `OTA FIRMWARE`, and `OTAURL <url>` Serial CLI commands (gated on Wi-Fi connected + audio stopped).
+
+## Current Verified Baseline
+- [x] **Goal 0.1–0.3:** Dual-env `platformio.ini`, root `include/lv_conf.h`, `shared/Protocol.h`, and `docs/ARCHITECTURE.md` locked.
+- [x] **Goal 1.1–1.3:** 16 MB Dual-OTA + LittleFS (`partitions_sunkpint_16mb.csv`), `StorageManager`, `AppConfig`, `DisplayDriver` (`12 MHz` PCLK, `800x20` x 2 Internal DMA SRAM LVGL buffers), `RtcClock` (`0x51`), and Core 0 I2S `AudioEngine`.
+- [x] **Goal 2.1–2.3:** Dark-Fantasy `UiTheme` + `UiShell`, PSRAM `GameData` (8 classes, 39 cards, 8 monsters, 4 curses), and animated `CardWidget`.
+- [x] **Goal 3.1–3.4:** PSRAM `IsoRenderer` (`792x308`), `ExplorationEngine` (BFS + blind d20), `CombatEngine` (5x4 tactical cards + knockback), and `WalkOfShame` (Strikes 1–4+, Dunce Cap, Cursed Trait Card, Penance bail).
+- [x] **Goal 4.1–4.3:** `TavernHub` (Bounties, Forge & Brew, Gossip), `GearVault` (24,576+ procedural items, 8 equip slots, Backpack/Footlocker, Carried/Vaulted Gold), and PSRAM-allocated atomic `SaveManager` (`/saves/hero_save.json`).
+- [x] **Goal 5.1 — Wi-Fi Portal & MQTT Bridge Verified:** `NetBridge.h/.cpp` (`PubSubClient`, SoftAP captive portal `SunkenPint-Setup-XXXX`, `<prefix>/frames` CRC16 bridge, **SYS** Diagnostics `NET:` telemetry, `WIFI`/`MQTT`/`PORTAL` CLI).
+- [x] **Goal 5.2 — Master War-Room (`role=master`) Verified:** `MasterEngine.h/.cpp` (8-seat roster, Spire Cross-Section + Chronicle Ticker UI, `/saves/world_state.json`, `ROLE`/`WORLD`/`SIMSEAT` CLI).
+- [x] **Goal 5.3 — Drop-In Co-Op & Mischief Cards Verified:** `CoopEngine.h/.cpp` (`IsoEntityKind::kAlly` sync, `MISCHIEF_CAST` protocol, Tavern **MISCHIEF >** modal, incoming Bees/Butter/Meat effects, `SIMALLY`/`MISCHIEF` CLI). Locked `12 MHz` PCLK + Tavern-Idle Flash Save Gate (`isSafeForFlashWrite()`) for 100% jitter-free Dungeon and modal rendering.
+
+## Locked Hardware & Build Truths (`DO NOT CHANGE`)
+- **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance`.
+- **Rear DIP Switch (`0 0`):** Permanently set to `0 0` (`mic&spk`). `GPIO4`/`5`/`6` are I2S audio; storage lives on internal LittleFS (`partitions_sunkpint_16mb.csv`).
+- **Serial Console Routing:** `crowpanel_5_advance` uses `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0); `heltec_v4_r8` keeps `-DARDUINO_USB_CDC_ON_BOOT=1`.
+- **LVGL v8.4 & Internal DMA SRAM Buffers:** `-Iinclude` mandatory; keep LVGL double draw buffers (`800x20` x 2, 64 KB) in `MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA`.
+- **RGB565 PCLK & Tavern-Idle Save Gate:** Keep `freq_write = 12000000` (12 MHz) in `DisplayDriver.cpp` and gate all deferred LittleFS writes in `main.cpp` behind `isSafeForFlashWrite()` (Tavern mode, no modals open, audio idle) so MSPI Flash sector erases never starve the RGB GDMA FIFO during gameplay.
+- **No Large Structs on `loopTask` Stack:** Allocate `HeroSaveSnapshot` (~7.5 KB) in PSRAM via `ps_calloc` and zero in-place with `std::memset`.
+- **ESP-IDF I2S Driver API:** Use `<driver/i2s_std.h>` (`I2S_NUM_0`); never touch `Wire` from Core 0.
+
+## Progressive Build Roadmap (Attainable Goals)
+- [x] **Phase 1–4:** Hardware, UI, Isometric Combat, Tavern Hub & Atomic Saves *(COMPLETE)*
+- [x] **Goal 5.1 — Wi-Fi Portal & MQTT Bridge**
+- [x] **Goal 5.2 — Master War-Room (`role=master`)**
+- [x] **Goal 5.3 — Drop-In Co-Op & Mischief Cards**
+- [ ] **Goal 5.4 — Two-Tier Remote Wi-Fi OTA:** Tier-1 LittleFS `manifest.json` asset sync + Tier-2 HTTPS SHA256-verified `firmware.bin` dual-slot updates.
+- [ ] **Phase 6 — Gemini AI Director & Voiced NPCs:** Goal 6.1 (Procedural Floors & Bounties) + Goal 6.2 (`gemini-3.8-flash-tts` 24 kHz voiced NPCs).
+- [ ] **Phase 7 — Final Polish & Release Prep:** Goal 7.1 (Splash, Audio Ducking, Battery UX) + Goal 7.2 (8-Player Stress Test & Modding Guide).

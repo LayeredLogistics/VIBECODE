@@ -16,6 +16,7 @@
 #include "IsoRenderer.h"
 #include "MasterEngine.h"
 #include "NetBridge.h"
+#include "OtaUpdater.h"
 #include "Protocol.h"
 #include "RtcClock.h"
 #include "SaveManager.h"
@@ -90,8 +91,9 @@ bool g_displayReady = false, g_fsMounted = false, g_cfgLoaded = false;
 bool g_dataLoaded = false, g_rtcReady = false, g_audioReady = false;
 bool g_isoReady = false, g_netReady = false;
 
-char   g_serialCmdBuf[kSerialCmdBufSize] = {0};
-size_t g_serialCmdLen                    = 0;
+char   g_otaBaseUrl[sunkpint::kOtaUrlMaxLen] = "";
+char   g_serialCmdBuf[kSerialCmdBufSize]     = {0};
+size_t g_serialCmdLen                        = 0;
 
 void refreshTopBar();
 void refreshTavernDockUi();
@@ -99,6 +101,7 @@ void refreshDungeonHud();
 void refreshIsoHighlights();
 void refreshDiagnosticsPanel();
 void refreshMasterWarRoomUi();
+void rebuildDungeonHand();
 void scheduleHeroSave();
 void scheduleWorldSave();
 void triggerHeroKnockout();
@@ -125,6 +128,17 @@ bool isSafeForFlashWrite() {
         }
     }
     return true;
+}
+
+void onOtaProgress(const char* stage, uint8_t pct, void*) {
+    Serial.printf("[OTA] %3u%% - %s\n", static_cast<unsigned>(pct), (stage != nullptr) ? stage : "");
+    if (g_displayReady) {
+        char body[96];
+        std::snprintf(body, sizeof(body), "%u%% | %s",
+                      static_cast<unsigned>(pct), (stage != nullptr) ? stage : "Working...");
+        g_ui.setInspectorText("OTA UPDATE", body);
+        DisplayDriver::tick();
+    }
 }
 
 sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
@@ -1158,7 +1172,7 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         const auto kind = static_cast<MeshProto::MischiefKind>(actionIdx);
         MeshProto::MischiefCastPayload mc{};
         mc.srcSeatId    = g_config.data().seatId;
-        mc.dstSeatId    = 0;  // Broadcast to all active delves
+        mc.dstSeatId    = 0;
         mc.mischiefKind = static_cast<uint8_t>(kind);
         std::snprintf(mc.senderName, sizeof(mc.senderName), "%.15s", g_config.data().deviceName);
         if (g_netReady && g_net.status().mqttConnected) {
@@ -1401,6 +1415,63 @@ void printBagToSerial() {
     }
 }
 
+void handleOtaCli(const char* subCmd) {
+    if (!g_net.status().wifiConnected) {
+        Serial.println("[OTA] Wi-Fi not connected. Configure with WIFI <ssid> <pass> first.");
+        return;
+    }
+    if (g_otaBaseUrl[0] == '\0') {
+        Serial.println("[OTA] Base URL not set. Run: OTAURL http://<server-ip>:8080");
+        return;
+    }
+    if (g_audioReady) g_audio.stop();
+
+    if (startsWithIgnoreCase(subCmd, "CHECK") && subCmd[5] == '\0') {
+        sunkpint::OtaManifestSummary m{};
+        if (sunkpint::OtaUpdater::fetchManifest(g_otaBaseUrl, m)) {
+            Serial.printf("[OTA] Manifest OK | Content v%s (%u files) | Firmware v%s (%lu B)\n",
+                          m.contentVersion, static_cast<unsigned>(m.contentFileCount),
+                          m.firmwareVersion, static_cast<unsigned long>(m.firmwareSize));
+        } else {
+            Serial.println("[OTA] Failed to fetch or parse manifest.json.");
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "CONTENT") && subCmd[7] == '\0') {
+        const sunkpint::OtaResult res = sunkpint::OtaUpdater::syncContentPacks(
+            g_otaBaseUrl, g_storage, onOtaProgress, nullptr
+        );
+        Serial.printf("[OTA] %s\n", res.message);
+        if (res.ok && res.filesUpdated > 0U) {
+            g_dataLoaded = g_gameData.load(g_storage, false);
+            g_vault.loadTables(g_storage, false);
+            rebuildDungeonHand();
+            refreshTavernDockUi();
+            refreshTopBar();
+            refreshDiagnosticsPanel();
+            if (g_audioReady) g_audio.playTestChime();
+            Serial.println("[OTA] Hot-reloaded GameData & GearVault (zero reboot)!");
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "FIRMWARE") && subCmd[8] == '\0') {
+        const sunkpint::OtaResult res = sunkpint::OtaUpdater::applyFirmwareUpdate(
+            g_otaBaseUrl, onOtaProgress, nullptr
+        );
+        Serial.printf("[OTA] %s\n", res.message);
+        if (res.ok && res.rebootRequired) {
+            Serial.flush();
+            delay(500);
+            ESP.restart();
+        }
+        return;
+    }
+
+    Serial.println("[OTA] Usage: OTA CHECK | OTA CONTENT | OTA FIRMWARE");
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
@@ -1413,6 +1484,20 @@ void handleSerialCommand(char* line) {
         if (g_net.status().portalActive) g_net.stopPortal();
         else g_net.startPortal();
         refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "OTAURL") && (line[6] == '\0' || std::isspace(static_cast<unsigned char>(line[6])))) {
+        const char* arg = skipSpaces(line + 6);
+        if (*arg == '\0') {
+            Serial.printf("[OTA] Base URL: %s\n", g_otaBaseUrl[0] ? g_otaBaseUrl : "(unset)");
+        } else {
+            std::snprintf(g_otaBaseUrl, sizeof(g_otaBaseUrl), "%s", arg);
+            Serial.printf("[OTA] Set Base URL -> %s\n", g_otaBaseUrl);
+        }
+        return;
+    }
+    if (startsWithIgnoreCase(line, "OTA") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
+        handleOtaCli(skipSpaces(line + 3));
         return;
     }
     if (startsWithIgnoreCase(line, "SIMALLY") && line[7] == '\0') {
@@ -1609,7 +1694,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
