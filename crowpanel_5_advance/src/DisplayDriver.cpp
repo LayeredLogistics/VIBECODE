@@ -8,7 +8,7 @@ namespace DisplayDriver {
 namespace {
 
 // 20 lines x 800 px x 2 B = 32 KB per buffer (64 KB total in internal DMA SRAM)
-// Eliminates PSRAM-to-PSRAM contention with the 14 MHz RGB565 LCD GDMA scanout.
+// Eliminates PSRAM-to-PSRAM contention with the RGB565 LCD GDMA scanout.
 constexpr uint16_t kLvglBufLines       = 20;
 constexpr uint8_t  kBacklightOffVal    = 245;  // Values >245 are reserved for buzzer/amp/ctrl commands
 constexpr uint8_t  kBacklightBootSafe  = 0x10; // Bright on both V1.0/1.1 (0x05-0x10) & V1.2/1.3 (0-245 inv)
@@ -133,7 +133,8 @@ CrowPanel5LGFX::CrowPanel5LGFX() {
         cfg.pin_hsync   = GPIO_NUM_40;
         cfg.pin_pclk    = GPIO_NUM_39;
 
-        cfg.freq_write = 14000000;
+        // 12 MHz PCLK gives RGB GDMA headroom during Wi-Fi + LittleFS MSPI traffic
+        cfg.freq_write = 12000000;
 
         cfg.hsync_polarity    = 0;
         cfg.hsync_front_porch = 8;
@@ -222,7 +223,7 @@ bool init() {
     g_indevDrv.read_cb = lvglTouchReadCb;
     lv_indev_drv_register(&g_indevDrv);
 
-    Serial.printf("[DisplayDriver] CrowPanel Advance 5.0 ready (LVGL 800x%u x2 in %s).\n",
+    Serial.printf("[DisplayDriver] CrowPanel Advance 5.0 ready (LVGL 800x%u x2 in %s, 12 MHz PCLK).\n",
                   static_cast<unsigned>(kLvglBufLines),
                   inInternalSram ? "Internal DMA SRAM" : "PSRAM");
     return true;

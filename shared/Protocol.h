@@ -33,7 +33,8 @@ enum class MsgType : uint8_t {
     LORA_TX_REQUEST = 0x04,  // Command from HMI to Heltec V4 R8 to transmit over LoRa
     WORLD_STATE     = 0x05,  // Simulation / realm state sync tick
     NODE_COMMAND    = 0x06,  // Reboot, radio preset change, screen sleep, etc.
-    PLAYER_STATUS   = 0x07,  // Live player seat telemetry (floor, room, HP, gold, strikes)
+    PLAYER_STATUS   = 0x07,  // Live player seat telemetry (floor, room, tile, HP, gold, strikes)
+    MISCHIEF_CAST   = 0x08,  // Remote Mischief Card cast from Tavern into an active delve
     ACK             = 0x7F   // Packet acknowledgment
 };
 
@@ -44,6 +45,12 @@ enum class CommandId : uint8_t {
     SET_TX_POWER    = 0x03,  // param0 = dBm (e.g., 22)
     SET_LORA_FREQ   = 0x04,  // param32 = Hz (e.g., 906875000)
     REQUEST_TELEM   = 0x05
+};
+
+enum class MischiefKind : uint8_t {
+    SUDDENLY_BEES   = 0x00,  // 4 DMG panic to hero + nearby foes
+    BUTTERED_FLOOR  = 0x01,  // Greases tiles around hero + 2 DMG slip
+    MYSTERY_MEAT    = 0x02   // Roulette: Heal +5 HP or food poisoning -3 HP
 };
 
 // ============================================================================
@@ -116,7 +123,18 @@ struct PlayerStatusPayload {
     uint16_t maxHp;
     uint32_t totalGold;
     uint8_t  flags;          // bit0 = inDungeon, bit1 = dunceCap
+    uint8_t  heroCol;        // 0..4 on 5x4 isometric grid
+    uint8_t  heroRow;        // 0..3 on 5x4 isometric grid
     char     heroName[NODE_NAME_LEN];
+};
+
+struct MischiefCastPayload {
+    uint8_t  srcSeatId;      // Caster seat (0 = Master, 1..8 = Player)
+    uint8_t  dstSeatId;      // Target seat (0 = all delving players, 1..8 = specific)
+    uint8_t  mischiefKind;   // Cast from MischiefKind
+    uint8_t  targetCol;
+    uint8_t  targetRow;
+    char     senderName[NODE_NAME_LEN];
 };
 
 struct AckPayload {
@@ -142,6 +160,7 @@ static_assert(sizeof(LoraPacketPayload) <= MAX_PAYLOAD_SIZE, "LoraPacketPayload 
 static_assert(sizeof(WorldStatePayload) <= MAX_PAYLOAD_SIZE, "WorldStatePayload exceeds MTU");
 static_assert(sizeof(NodeCommandPayload) <= MAX_PAYLOAD_SIZE, "NodeCommandPayload exceeds MTU");
 static_assert(sizeof(PlayerStatusPayload) <= MAX_PAYLOAD_SIZE, "PlayerStatusPayload exceeds MTU");
+static_assert(sizeof(MischiefCastPayload) <= MAX_PAYLOAD_SIZE, "MischiefCastPayload exceeds MTU");
 
 // ============================================================================
 // 4. INLINE CRC16-CCITT (0x1021, INIT 0xFFFF) & FRAME HELPERS
