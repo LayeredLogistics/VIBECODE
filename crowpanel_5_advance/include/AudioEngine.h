@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <driver/i2s_std.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -10,104 +11,80 @@ namespace sunkpint {
 
 class StorageManager;
 
-// Verified CrowPanel Advance 5.0 (DIS02050A) I2S speaker pins (DIP 0 0: mic&spk)
-constexpr int      kPinI2sDout         = 4;
-constexpr int      kPinI2sBclk         = 5;
-constexpr int      kPinI2sLrc          = 6;
-constexpr uint32_t kDefaultSampleRate  = 24000;
-constexpr size_t   kMaxAudioPathLen    = 128;
-
-// Invoked exclusively on the main loop() thread via AudioEngine::tick()
-using AmpGateCallback = void (*)(bool enable);
+using AmpGateCallback = void (*)(bool enabled);
 
 class AudioEngine {
 public:
-    AudioEngine();
+    AudioEngine() = default;
     ~AudioEngine();
 
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    // Initializes I2S_NUM_0 and spawns the dedicated Core 0 audio task.
-    bool begin(StorageManager* storage, AmpGateCallback ampCb = nullptr);
-    void end();
-
-    // Must be called in main loop() to safely toggle the 0x30 I2C amp gate.
+    bool begin(StorageManager* storage, AmpGateCallback ampCb);
     void tick();
+    void stop();
 
     bool isReady() const;
     bool isPlaying() const;
 
-    // Non-blocking playback requests (safe to call from UI or network tasks).
-    bool playWav(const char* littlefsPath);
-    bool playTone(uint16_t freqHz, uint16_t durationMs);
-    bool playTestChime();
-
-    // Plays 16-bit mono PCM from PSRAM/RAM (e.g., Gemini 24 kHz TTS buffer).
-    // If takeOwnership is true and call returns true, AudioEngine frees samples when done.
-    bool playPcmMono(const int16_t* samples,
-                     size_t sampleCount,
-                     uint32_t sampleRate = kDefaultSampleRate,
-                     bool takeOwnership = false);
-
-    // Stops active playback and clears any queued audio commands.
-    void stop();
-
-    void setVolume(uint8_t percent);
+    void setVolume(uint8_t volumePct);
     uint8_t volume() const;
 
     void setMuted(bool muted);
     bool isMuted() const;
 
+    bool playTone(uint16_t freqHz, uint32_t durationMs);
+    bool playTestChime();
+    bool playSplashFanfare();
+    bool playWoodKnock();
+    bool playTromboneFail();
+    bool playWav(const char* path);
+    bool playPcmMono(int16_t* samples, size_t sampleCount, uint32_t sampleRate, bool takeOwnership);
+
 private:
-    enum class CmdType : uint8_t {
-        kWavFile = 0,
-        kPcmMono,
-        kTone,
-        kTestChime
+    enum class CmdKind : uint8_t {
+        kStop    = 0,
+        kTone    = 1,
+        kChime   = 2,
+        kWav     = 3,
+        kPcmMono = 4
     };
 
     struct AudioCmd {
-        CmdType        type;
-        char           path[kMaxAudioPathLen];
-        const int16_t* pcmSamples;
-        size_t         pcmSampleCount;
-        uint32_t       sampleRate;
-        bool           takeOwnership;
-        uint16_t       toneFreqHz;
-        uint16_t       toneDurationMs;
+        CmdKind  kind          = CmdKind::kStop;
+        uint16_t freqHz        = 440;
+        uint32_t durationMs    = 60;
+        char     path[64]      = {0};
+        int16_t* pcmSamples    = nullptr;
+        size_t   pcmCount      = 0;
+        uint32_t sampleRate    = 24000;
+        bool     takeOwnership = false;
     };
 
-    static void audioTaskTrampoline(void* arg);
-    void audioTaskLoop();
-    void processCommand(const AudioCmd& cmd);
-    void handleWavFile(const char* path);
-    void handlePcmMono(const int16_t* samples, size_t count, uint32_t sampleRate);
-    void handleTone(uint16_t freqHz, uint16_t durationMs);
-    void handleTestChime();
+    static void taskEntry(void* arg);
+    void runTaskLoop();
+    void updateSampleRate(uint32_t rateHz);
+    void writeScaledStereo(const int16_t* monoSamples, size_t count);
+    void flushSilence(uint32_t durationMs);
+    void renderTone(uint16_t freqHz, uint32_t durationMs);
+    void renderChime();
+    void renderWavFile(const char* path);
+    void renderPcmBuffer(int16_t* samples, size_t count, uint32_t sampleRate, bool takeOwnership);
 
-    bool configureSampleRate(uint32_t sampleRate);
-    void requestAmpOnAndWait();
-    void drainQueue();
-    uint32_t computeGainQ15() const;
-    void writeStereoFrames(const int16_t* stereoData, size_t frameCount);
+    StorageManager*   storage_      = nullptr;
+    AmpGateCallback   ampCb_        = nullptr;
+    i2s_chan_handle_t txChan_       = nullptr;
+    QueueHandle_t     cmdQueue_     = nullptr;
+    TaskHandle_t      taskHandle_   = nullptr;
 
-    StorageManager* storage_;
-    AmpGateCallback ampGateCb_;
-    QueueHandle_t   cmdQueue_;
-    TaskHandle_t    taskHandle_;
-
-    bool          initialized_;
-    uint32_t      currentSampleRate_;
-    volatile bool playing_;
-    volatile bool stopRequested_;
-    volatile bool muted_;
-    volatile uint8_t volumePct_;
-
-    // Main-thread I2C amp gate coordination
-    volatile bool     ampWanted_;
-    volatile bool     ampApplied_;
-    volatile uint32_t lastAudioEndMs_;
+    uint32_t          currentRate_  = 24000;
+    volatile uint8_t  volumePct_    = 75;
+    volatile bool     muted_        = false;
+    volatile bool     playing_      = false;
+    volatile bool     stopFlag_     = false;
+    bool              ready_        = false;
+    bool              ampEnabled_   = false;
 };
 
 }  // namespace sunkpint

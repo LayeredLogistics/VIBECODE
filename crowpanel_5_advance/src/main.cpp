@@ -23,6 +23,7 @@
 #include "SaveManager.h"
 #include "StorageManager.h"
 #include "TavernHub.h"
+#include "TitleSplash.h"
 #include "UiShell.h"
 #include "UiTheme.h"
 #include "VoiceEngine.h"
@@ -58,6 +59,7 @@ int8_t   g_activeTavernModal   = -1;
 uint8_t  g_bagCursor           = 0;
 uint8_t  g_sortModeIdx         = 0;
 bool     g_roomClearedRewarded = false;
+bool     g_heroSaveExists      = false;
 bool     g_configSavePending   = false;
 uint32_t g_configSaveRequestMs = 0;
 bool     g_heroSavePending     = false;
@@ -76,6 +78,7 @@ sunkpint::MasterEngine    g_master;
 sunkpint::CoopEngine      g_coop;
 sunkpint::AiDirector      g_ai;
 sunkpint::VoiceEngine     g_voice;
+sunkpint::TitleSplash     g_splash;
 sunkpint::UiShell         g_ui;
 sunkpint::IsoRenderer     g_iso;
 sunkpint::IsoRoomState    g_room{};
@@ -105,6 +108,7 @@ void refreshDungeonHud();
 void refreshIsoHighlights();
 void refreshDiagnosticsPanel();
 void refreshMasterWarRoomUi();
+void refreshSplashFooterStatus();
 void rebuildDungeonHand();
 void scheduleConfigSave();
 void scheduleHeroSave();
@@ -123,6 +127,7 @@ uint32_t makeSeed() {
 }
 
 bool isSafeForFlashWrite() {
+    if (g_splash.isActive()) return false;
     if (g_audioReady && g_audio.isPlaying()) return false;
     if (g_displayReady) {
         if (g_ui.mode() != sunkpint::ShellMode::kTavern) return false;
@@ -133,6 +138,76 @@ bool isSafeForFlashWrite() {
         }
     }
     return true;
+}
+
+void onSplashCycled() {
+    ++g_tapCount;
+    if (g_audioReady) g_audio.playWoodKnock();
+}
+
+void onSplashEasterEgg() {
+    ++g_tapCount;
+    if (g_audioReady) {
+        g_audio.stop();
+        g_audio.playTromboneFail();
+    }
+}
+
+void onSplashEnterGame() {
+    ++g_tapCount;
+    if (g_audioReady) {
+        g_audio.stop();
+        g_audio.playTestChime();
+    }
+    refreshTopBar();
+    refreshTavernDockUi();
+    if (g_config.isMaster()) refreshMasterWarRoomUi();
+    refreshDiagnosticsPanel();
+}
+
+void showTitleSplash() {
+    if (!g_displayReady) return;
+    const sunkpint::DailyDirectorPack& pack = g_ai.currentPack();
+
+    sunkpint::TitleSplashContext ctx{};
+    ctx.isMaster     = g_config.isMaster();
+    ctx.seatId       = g_config.data().seatId;
+    ctx.classCount   = g_gameData.classCount();
+    ctx.hasSave      = g_heroSaveExists;
+    ctx.aiBossName   = pack.bossName;
+    ctx.aiFloorTheme = pack.floorTheme;
+    ctx.aiRumor      = pack.tavernRumor;
+
+    sunkpint::TitleSplashCallbacks cb{};
+    cb.onEnterGame    = onSplashEnterGame;
+    cb.onSplashCycled = onSplashCycled;
+    cb.onSignSlam     = nullptr;
+    cb.onEasterEgg    = onSplashEasterEgg;
+
+    g_splash.show(lv_scr_act(), ctx, cb);
+    refreshSplashFooterStatus();
+    if (g_audioReady) {
+        g_audio.tick();
+        g_audio.stop();
+        g_audio.playSplashFanfare();
+    }
+}
+
+void refreshSplashFooterStatus() {
+    if (!g_splash.isActive()) return;
+    const sunkpint::NetStatus& ns = g_net.status();
+    char line[96];
+    if (g_config.isMaster()) {
+        std::snprintf(line, sizeof(line), "DESK MASTER SERVER  •  %u CLASSES  •  NET: %s",
+                      static_cast<unsigned>(g_gameData.classCount()),
+                      sunkpint::NetBridge::stateName(ns.state));
+    } else {
+        std::snprintf(line, sizeof(line), "PLAYER SEAT %u  •  %s  •  NET: %s",
+                      static_cast<unsigned>(g_config.data().seatId),
+                      g_heroSaveExists ? "HERO SAVE READY" : "NEW ADVENTURER",
+                      sunkpint::NetBridge::stateName(ns.state));
+    }
+    g_splash.updateStatus(line);
 }
 
 void onOtaProgress(const char* stage, uint8_t pct, void*) {
@@ -277,6 +352,7 @@ void onNetPortalSaved(void*) {
     }
     refreshTopBar();
     refreshDiagnosticsPanel();
+    refreshSplashFooterStatus();
     if (g_audioReady) g_audio.playTestChime();
 }
 
@@ -410,6 +486,7 @@ bool saveHeroNow() {
     }
 
     const bool ok = sunkpint::SaveManager::save(g_storage, *snap);
+    if (ok) g_heroSaveExists = true;
     std::free(snap);
     return ok;
 }
@@ -766,9 +843,11 @@ bool restoreHeroFromSave() {
     const bool loaded = sunkpint::SaveManager::load(g_storage, *snap);
     if (!loaded) {
         std::free(snap);
+        g_heroSaveExists = false;
         return false;
     }
 
+    g_heroSaveExists = true;
     restoreClassFromId(snap->classId);
     g_vault.restoreState(snap->carriedGold, snap->vaultedGold,
                          snap->equipped, snap->backpack, snap->backpackCount,
@@ -1467,6 +1546,7 @@ void updateHeartbeatAndTelemetry() {
     g_diag.uptimeSec = hb.uptimeSec; g_diag.seqNum = verified.header.seqNum;
     g_diag.crcOk = ok; g_diag.freeHeapKb = hb.freeHeapKb; g_diag.freePsramKb = hb.freePsramKb;
     if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
+    refreshSplashFooterStatus();
     Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Role=%s | Seq=%u | NET=%s | PSRAM=%uKB\n",
                   static_cast<unsigned long>(g_nodeId), g_config.roleName(),
                   verified.header.seqNum, sunkpint::NetBridge::stateName(g_net.status().state), hb.freePsramKb);
@@ -1634,6 +1714,7 @@ void handleSerialCommand(char* line) {
     while (len > 0 && std::isspace(static_cast<unsigned char>(line[len - 1]))) line[--len] = '\0';
     if (len == 0) return;
 
+    if (startsWithIgnoreCase(line, "SPLASH") && line[6] == '\0')  { showTitleSplash(); return; }
     if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
     if (startsWithIgnoreCase(line, "PORTAL") && line[6] == '\0')  {
@@ -1833,6 +1914,7 @@ void handleSerialCommand(char* line) {
         if (g_audioReady) g_audio.stop();
         g_heroSavePending = false;
         sunkpint::SaveManager::wipe(g_storage);
+        g_heroSaveExists = false;
         syncActiveClassToUi();
         return;
     }
@@ -1900,7 +1982,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -1932,6 +2014,7 @@ void setup() {
 
     g_audioReady = g_audio.begin(&g_storage, DisplayDriver::setAmpEnabled);
     applyConfigAudio();
+    g_audio.tick();
 
     g_voice.begin(&g_audio, &g_storage, onVoiceDone, nullptr);
     if (g_config.data().geminiApiKey[0] != '\0') {
@@ -1974,13 +2057,13 @@ void setup() {
         }
         refreshClockHud();
         refreshDiagnosticsPanel();
+        showTitleSplash();
     }
 
     updateHeartbeatAndTelemetry();
     Serial.printf("[CrowPanel 5.0] Boot complete (Role=%s, Display=%d, RTC=%d, FS=%d, Data=%d, Audio=%d, Net=%d, Iso=%d)\n",
                   g_config.roleName(), g_displayReady ? 1 : 0, g_rtcReady ? 1 : 0, g_fsMounted ? 1 : 0,
                   g_dataLoaded ? 1 : 0, g_audioReady ? 1 : 0, g_netReady ? 1 : 0, g_isoReady ? 1 : 0);
-    if (g_audioReady) g_audio.playTestChime();
 }
 
 void loop() {
