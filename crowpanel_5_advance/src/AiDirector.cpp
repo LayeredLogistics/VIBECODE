@@ -127,6 +127,11 @@ void AiDirector::setModel(const char* modelName) {
     std::snprintf(model_, sizeof(model_), "%s", modelName);
 }
 
+void AiDirector::setQuotaGate(AiQuotaGateCallback gate, void* userData) {
+    quotaGate_     = gate;
+    quotaUserData_ = userData;
+}
+
 bool AiDirector::hasApiKey() const {
     return apiKey_[0] != '\0';
 }
@@ -144,6 +149,11 @@ bool AiDirector::requestDailyPack(uint8_t floorNum, const char* partyContext) {
     if (WiFi.status() != WL_CONNECTED) {
         state_ = AiState::kError;
         std::snprintf(lastStatus_, sizeof(lastStatus_), "Wi-Fi not connected.");
+        return false;
+    }
+    if (quotaGate_ != nullptr && !quotaGate_(quotaUserData_)) {
+        state_ = pack_.valid ? AiState::kReady : AiState::kError;
+        std::snprintf(lastStatus_, sizeof(lastStatus_), "Daily AI cap reached; using cached pack.");
         return false;
     }
 

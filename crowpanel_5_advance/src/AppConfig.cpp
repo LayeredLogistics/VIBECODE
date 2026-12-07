@@ -131,6 +131,9 @@ bool AppConfig::save(StorageManager& storage) const {
         "gemini_api_key=%s\n"
         "gemini_model=%s\n"
         "gemini_tts_model=%s\n"
+        "ai_daily_cap=%u\n"
+        "ai_used_today=%u\n"
+        "ai_quota_day=%lu\n"
         "\n"
         "[hardware]\n"
         "volume=%u\n"
@@ -154,6 +157,9 @@ bool AppConfig::save(StorageManager& storage) const {
         data_.geminiApiKey,
         data_.geminiModel,
         data_.geminiTtsModel,
+        static_cast<unsigned>(data_.aiDailyCap),
+        static_cast<unsigned>(data_.aiUsedToday),
+        static_cast<unsigned long>(data_.aiQuotaDay),
         static_cast<unsigned>(data_.volume),
         static_cast<unsigned>(data_.voiceVolume),
         data_.muted ? "true" : "false",
@@ -192,6 +198,45 @@ bool AppConfig::setStarterClass(const char* classId) {
     return true;
 }
 
+const char* AppConfig::effectiveGeminiApiKey() const {
+    if (data_.geminiApiKey[0] != '\0') {
+        return data_.geminiApiKey;
+    }
+    return kDefaultGeminiApiKey;
+}
+
+bool AppConfig::hasEffectiveGeminiApiKey() const {
+    const char* key = effectiveGeminiApiKey();
+    return (key != nullptr && key[0] != '\0');
+}
+
+bool AppConfig::syncApiQuotaDay(uint32_t dayStamp) {
+    if (dayStamp == 0U || dayStamp == data_.aiQuotaDay) {
+        return false;
+    }
+    data_.aiQuotaDay  = dayStamp;
+    data_.aiUsedToday = 0;
+    return true;
+}
+
+bool AppConfig::canConsumeApiQuota() const {
+    return data_.aiUsedToday < data_.aiDailyCap;
+}
+
+bool AppConfig::consumeApiQuota() {
+    if (!canConsumeApiQuota()) {
+        return false;
+    }
+    ++data_.aiUsedToday;
+    return true;
+}
+
+uint16_t AppConfig::remainingApiQuota() const {
+    return (data_.aiUsedToday < data_.aiDailyCap)
+               ? static_cast<uint16_t>(data_.aiDailyCap - data_.aiUsedToday)
+               : 0U;
+}
+
 bool AppConfig::isMaster() const {
     return data_.role == DeviceRole::kMaster;
 }
@@ -201,6 +246,8 @@ const char* AppConfig::roleName() const {
 }
 
 void AppConfig::logSummary() const {
+    const char* keySrc = data_.geminiApiKey[0] ? "<override>"
+                                               : (hasEffectiveGeminiApiKey() ? "<baked>" : "<unset>");
     Serial.printf("[CFG] Role=%s | Seat=%u | Name=%s | Class=%s\n",
                   roleName(),
                   static_cast<unsigned>(data_.seatId),
@@ -212,9 +259,11 @@ void AppConfig::logSummary() const {
                   data_.mqttHost[0] ? data_.mqttHost : "<unset>",
                   static_cast<unsigned>(data_.mqttPort),
                   data_.mqttPrefix);
-    Serial.printf("[CFG] OTA auto=%s | Gemini key=%s | SFX=%u%% | Voice=%u%% (mute=%s) | Bright=%u%%\n",
+    Serial.printf("[CFG] OTA auto=%s | Gemini=%s (%u/%u) | SFX=%u%% | Voice=%u%% (mute=%s) | Bright=%u%%\n",
                   data_.otaAutoCheck ? "on" : "off",
-                  data_.geminiApiKey[0] ? "<set>" : "<unset>",
+                  keySrc,
+                  static_cast<unsigned>(data_.aiUsedToday),
+                  static_cast<unsigned>(data_.aiDailyCap),
                   static_cast<unsigned>(data_.volume),
                   static_cast<unsigned>(data_.voiceVolume),
                   data_.muted ? "yes" : "no",
@@ -290,6 +339,18 @@ bool AppConfig::applyKeyValue(const char* key, const char* value) {
     }
     if (equalsIgnoreCase(key, "gemini_tts_model")) {
         copySafe(data_.geminiTtsModel, sizeof(data_.geminiTtsModel), value);
+        return true;
+    }
+    if (equalsIgnoreCase(key, "ai_daily_cap")) {
+        data_.aiDailyCap = static_cast<uint16_t>(parseUint(value, 1, 500, data_.aiDailyCap));
+        return true;
+    }
+    if (equalsIgnoreCase(key, "ai_used_today")) {
+        data_.aiUsedToday = static_cast<uint16_t>(parseUint(value, 0, 500, data_.aiUsedToday));
+        return true;
+    }
+    if (equalsIgnoreCase(key, "ai_quota_day")) {
+        data_.aiQuotaDay = parseUint(value, 0, 99999999U, data_.aiQuotaDay);
         return true;
     }
     if (equalsIgnoreCase(key, "volume")) {

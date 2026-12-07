@@ -32,7 +32,8 @@ struct DailyDirectorPack {
     char     tavernRumor[96]  = "Barkeep swears the cellar rats learned to pour IPAs.";
 };
 
-using AiReadyCallback = void (*)(const DailyDirectorPack& pack, bool ok, const char* statusMsg, void* userData);
+using AiReadyCallback     = void (*)(const DailyDirectorPack& pack, bool ok, const char* statusMsg, void* userData);
+using AiQuotaGateCallback = bool (*)(void* userData);
 
 class AiDirector {
 public:
@@ -47,6 +48,7 @@ public:
 
     void setApiKey(const char* apiKey);
     void setModel(const char* modelName);
+    void setQuotaGate(AiQuotaGateCallback gate, void* userData = nullptr);
     bool hasApiKey() const;
 
     // Launches a non-blocking Core 0 FreeRTOS task to query Gemini for a fresh DailyDirectorPack.
@@ -67,9 +69,11 @@ private:
     bool loadCachedPack();
     bool saveCachedPack(const DailyDirectorPack& pack);
 
-    StorageManager* storage_;
-    AiReadyCallback onReady_;
-    void*           userData_;
+    StorageManager*     storage_;
+    AiReadyCallback     onReady_;
+    void*               userData_;
+    AiQuotaGateCallback quotaGate_     = nullptr;
+    void*               quotaUserData_ = nullptr;
 
     char apiKey_[kAiApiKeyMaxLen] = "";
     char model_[kAiModelMaxLen]   = "gemini-3.5-flash-lite";

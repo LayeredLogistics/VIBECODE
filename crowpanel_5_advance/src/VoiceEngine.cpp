@@ -252,6 +252,11 @@ void VoiceEngine::setVoice(const char* voiceName) {
     std::snprintf(voice_, sizeof(voice_), "%s", voiceName);
 }
 
+void VoiceEngine::setQuotaGate(VoiceQuotaGateCallback gate, void* userData) {
+    quotaGate_     = gate;
+    quotaUserData_ = userData;
+}
+
 bool VoiceEngine::hasApiKey() const {
     return apiKey_[0] != '\0';
 }
@@ -269,6 +274,7 @@ bool VoiceEngine::speak(const char* text, const char* /*styleHint*/, const char*
     char hashHex[12];
     formatHashHex(computeTextHash(voice_, text), hashHex);
 
+    // Local LittleFS WAV cache hits bypass API quota & Wi-Fi requirements.
     if (cacheSlot != nullptr && cacheSlot[0] != '\0' && tryPlayCached(cacheSlot, hashHex)) {
         return true;
     }
@@ -281,6 +287,11 @@ bool VoiceEngine::speak(const char* text, const char* /*styleHint*/, const char*
     if (WiFi.status() != WL_CONNECTED) {
         state_ = VoiceState::kError;
         std::snprintf(lastStatus_, sizeof(lastStatus_), "Offline & no cached clip.");
+        return false;
+    }
+    if (quotaGate_ != nullptr && !quotaGate_(quotaUserData_)) {
+        state_ = VoiceState::kError;
+        std::snprintf(lastStatus_, sizeof(lastStatus_), "Daily AI cap reached; no cached clip.");
         return false;
     }
 

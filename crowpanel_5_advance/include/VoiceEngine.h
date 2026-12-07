@@ -21,7 +21,8 @@ enum class VoiceState : uint8_t {
     kError = 3
 };
 
-using VoiceDoneCallback = void (*)(bool ok, const char* statusMsg, void* userData);
+using VoiceDoneCallback      = void (*)(bool ok, const char* statusMsg, void* userData);
+using VoiceQuotaGateCallback = bool (*)(void* userData);
 
 class VoiceEngine {
 public:
@@ -39,6 +40,7 @@ public:
     void setApiKey(const char* apiKey);
     void setModel(const char* modelName);
     void setVoice(const char* voiceName);
+    void setQuotaGate(VoiceQuotaGateCallback gate, void* userData = nullptr);
     bool hasApiKey() const;
 
     // Plays from /audio/tts/<cacheSlot>.wav if hash matches; otherwise synthesizes via Gemini TTS.
@@ -72,10 +74,12 @@ private:
                                     size_t& outSamples,
                                     uint32_t& outSampleRate);
 
-    AudioEngine*      audio_;
-    StorageManager*   storage_;
-    VoiceDoneCallback onDone_;
-    void*             userData_;
+    AudioEngine*           audio_;
+    StorageManager*        storage_;
+    VoiceDoneCallback      onDone_;
+    void*                  userData_;
+    VoiceQuotaGateCallback quotaGate_     = nullptr;
+    void*                  quotaUserData_ = nullptr;
 
     char apiKey_[kVoiceApiKeyMaxLen] = "";
     char model_[kVoiceModelMaxLen]   = "gemini-3.8-flash-tts";

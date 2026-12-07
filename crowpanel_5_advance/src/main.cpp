@@ -37,6 +37,7 @@ constexpr uint32_t kConfigSaveDebounceMs = 2500;
 constexpr uint32_t kHeroSaveDebounceMs   = 3000;
 constexpr uint32_t kWorldSaveDebounceMs  = 4000;
 constexpr uint32_t kWalkStepIntervalMs   = 160;
+constexpr uint32_t kMsPerDay             = 86400000UL;
 constexpr uint8_t  kBaseMaxTorchFuel     = 8;
 constexpr size_t   kSerialCmdBufSize     = 160;
 
@@ -124,6 +125,56 @@ uint32_t readEfuseNodeId() {
 
 uint32_t makeSeed() {
     return (micros() ^ (g_nodeId * 2654435761UL) ^ (++g_rngCounter * 2246822519UL)) | 1UL;
+}
+
+uint32_t currentQuotaDayStamp() {
+    if (g_rtc.isPresent()) {
+        sunkpint::RtcDateTime dt{};
+        if (g_rtc.read(dt) && !dt.voltageLow && dt.year >= 2024U) {
+            return (static_cast<uint32_t>(dt.year) * 10000UL) +
+                   (static_cast<uint32_t>(dt.month) * 100UL) +
+                   static_cast<uint32_t>(dt.day);
+        }
+    }
+    return 1UL + (millis() / kMsPerDay);
+}
+
+void syncDailyApiQuota() {
+    const uint32_t stamp = currentQuotaDayStamp();
+    if (g_config.syncApiQuotaDay(stamp)) {
+        Serial.printf("[AI] Daily API quota reset for day=%lu (0/%u)\n",
+                      static_cast<unsigned long>(stamp),
+                      static_cast<unsigned>(g_config.data().aiDailyCap));
+        scheduleConfigSave();
+    }
+}
+
+bool consumeApiQuotaGate(void*) {
+    syncDailyApiQuota();
+    if (!g_config.consumeApiQuota()) {
+        Serial.printf("[AI] Daily API cap reached (%u/%u).\n",
+                      static_cast<unsigned>(g_config.data().aiUsedToday),
+                      static_cast<unsigned>(g_config.data().aiDailyCap));
+        return false;
+    }
+    Serial.printf("[AI] Quota consumed: %u/%u (%u left today)\n",
+                  static_cast<unsigned>(g_config.data().aiUsedToday),
+                  static_cast<unsigned>(g_config.data().aiDailyCap),
+                  static_cast<unsigned>(g_config.remainingApiQuota()));
+    scheduleConfigSave();
+    return true;
+}
+
+void applyConfigGemini() {
+    const char* key = g_config.effectiveGeminiApiKey();
+    g_ai.setApiKey(key);
+    g_voice.setApiKey(key);
+    if (g_config.data().geminiModel[0] != '\0') {
+        g_ai.setModel(g_config.data().geminiModel);
+    }
+    if (g_config.data().geminiTtsModel[0] != '\0') {
+        g_voice.setModel(g_config.data().geminiTtsModel);
+    }
 }
 
 bool isSafeForFlashWrite() {
@@ -515,11 +566,12 @@ void serviceDeferredConfigSave(uint32_t now) {
         g_config.mutableData().voiceVolume = g_audio.voiceVolume();
     }
     if (g_config.save(g_storage)) {
-        Serial.printf("[CFG] Persisted /config.ini (class=%s, sfx=%u%%, vox=%u%%, mute=%s)\n",
+        Serial.printf("[CFG] Persisted /config.ini (class=%s, sfx=%u%%, vox=%u%%, ai=%u/%u)\n",
                       g_config.data().starterClass,
                       static_cast<unsigned>(g_config.data().volume),
                       static_cast<unsigned>(g_config.data().voiceVolume),
-                      g_config.data().muted ? "yes" : "no");
+                      static_cast<unsigned>(g_config.data().aiUsedToday),
+                      static_cast<unsigned>(g_config.data().aiDailyCap));
     }
 }
 
@@ -942,6 +994,8 @@ void reloadAllFromFs(bool forceReseed) {
     restoreClassFromConfig();
     applyConfigBrightness();
     applyConfigAudio();
+    applyConfigGemini();
+    syncDailyApiQuota();
     if (!restoreHeroFromSave()) syncActiveClassToUi();
     g_ui.setMasterMode(g_config.isMaster());
     if (g_config.isMaster()) {
@@ -1695,10 +1749,14 @@ void handleAiCli(const char* subCmd) {
     }
 
     if (startsWithIgnoreCase(subCmd, "STATUS") && subCmd[6] == '\0') {
+        syncDailyApiQuota();
         const sunkpint::DailyDirectorPack& p = g_ai.currentPack();
-        Serial.printf("[AI] State=%s | Key=%s | Status=%s\n",
+        Serial.printf("[AI] State=%s | Key=%s | Quota=%u/%u (day=%lu) | Status=%s\n",
                       sunkpint::AiDirector::stateName(g_ai.state()),
                       g_ai.hasApiKey() ? "SET" : "UNSET",
+                      static_cast<unsigned>(g_config.data().aiUsedToday),
+                      static_cast<unsigned>(g_config.data().aiDailyCap),
+                      static_cast<unsigned long>(g_config.data().aiQuotaDay),
                       g_ai.lastStatus());
         Serial.printf("  Theme:  %s (%s)\n", p.floorTheme, p.floorIntro);
         Serial.printf("  Boss:   %s (HP %u, ATK %u) - \"%s\"\n",
@@ -1710,7 +1768,7 @@ void handleAiCli(const char* subCmd) {
         return;
     }
 
-    Serial.println("[AI] Usage: AIKEY <gemini_key> | AI GEN | AI STATUS");
+    Serial.println("[AI] Usage: AIKEY <gemini_key> | AICAP [1-500|RESET] | AI GEN | AI STATUS");
 }
 
 void handleVoiceCli(const char* subCmd) {
@@ -1746,9 +1804,12 @@ void handleVoiceCli(const char* subCmd) {
     }
 
     if (*subCmd == '\0' || (startsWithIgnoreCase(subCmd, "STATUS") && subCmd[6] == '\0')) {
-        Serial.printf("[VOICE] State=%s | Key=%s | VoxVol=%u%% | Cache=[rumor:%c taunt:%c say:%c] | Status=%s\n",
+        syncDailyApiQuota();
+        Serial.printf("[VOICE] State=%s | Key=%s | Quota=%u/%u | VoxVol=%u%% | Cache=[rumor:%c taunt:%c say:%c] | Status=%s\n",
                       sunkpint::VoiceEngine::stateName(g_voice.state()),
                       g_voice.hasApiKey() ? "SET" : "UNSET",
+                      static_cast<unsigned>(g_config.data().aiUsedToday),
+                      static_cast<unsigned>(g_config.data().aiDailyCap),
                       static_cast<unsigned>(g_audioReady ? g_audio.voiceVolume() : g_config.data().voiceVolume),
                       g_voice.hasCachedSlot("rumor") ? 'Y' : 'N',
                       g_voice.hasCachedSlot("taunt") ? 'Y' : 'N',
@@ -1777,15 +1838,42 @@ void handleSerialCommand(char* line) {
     }
     if (startsWithIgnoreCase(line, "AIKEY") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
         const char* key = skipSpaces(line + 5);
-        g_ai.setApiKey(key);
-        g_voice.setApiKey(key);
         std::snprintf(g_config.mutableData().geminiApiKey,
                       sizeof(g_config.mutableData().geminiApiKey), "%s", key);
+        applyConfigGemini();
         if (g_audioReady) g_audio.stop();
         const bool saved = g_fsMounted && g_config.save(g_storage);
         Serial.printf("[AI] Gemini API key %s (Director + Voice) | /config.ini: %s\n",
                       g_ai.hasApiKey() ? "configured" : "cleared",
                       saved ? "SAVED" : "RAM ONLY");
+        return;
+    }
+    if (startsWithIgnoreCase(line, "AICAP") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
+        syncDailyApiQuota();
+        const char* arg = skipSpaces(line + 5);
+        if (startsWithIgnoreCase(arg, "RESET") && arg[5] == '\0') {
+            g_config.mutableData().aiUsedToday = 0;
+            scheduleConfigSave();
+            Serial.printf("[AI] Daily API usage reset (0/%u).\n",
+                          static_cast<unsigned>(g_config.data().aiDailyCap));
+        } else if (*arg != '\0') {
+            const unsigned long cap = std::strtoul(arg, nullptr, 10);
+            if (cap >= 1UL && cap <= 500UL) {
+                g_config.mutableData().aiDailyCap = static_cast<uint16_t>(cap);
+                scheduleConfigSave();
+                Serial.printf("[AI] Daily API cap set to %u (%u used today).\n",
+                              static_cast<unsigned>(g_config.data().aiDailyCap),
+                              static_cast<unsigned>(g_config.data().aiUsedToday));
+            } else {
+                Serial.println("[AI] Usage: AICAP <1-500> | AICAP RESET");
+            }
+        } else {
+            Serial.printf("[AI] Daily Quota: %u/%u used (%u remaining, day=%lu)\n",
+                          static_cast<unsigned>(g_config.data().aiUsedToday),
+                          static_cast<unsigned>(g_config.data().aiDailyCap),
+                          static_cast<unsigned>(g_config.remainingApiQuota()),
+                          static_cast<unsigned long>(g_config.data().aiQuotaDay));
+        }
         return;
     }
     if (startsWithIgnoreCase(line, "AI") && (line[2] == '\0' || std::isspace(static_cast<unsigned char>(line[2])))) {
@@ -2052,10 +2140,13 @@ void handleSerialCommand(char* line) {
         if (*arg == '\0' && g_rtc.read(dt)) {
             char iso[24]; sunkpint::RtcClock::formatIso(dt, iso, sizeof(iso));
             Serial.printf("[RTC] %s (VL=%d)\n", iso, dt.voltageLow ? 1 : 0);
-        } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
+        } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) {
+            refreshClockHud();
+            syncDailyApiQuota();
+        }
         return;
     }
-    Serial.println("[CLI] SPLASH | AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -2082,6 +2173,7 @@ void setup() {
     g_dataLoaded = g_gameData.load(g_storage, false);
     g_vault.loadTables(g_storage, false);
     g_ai.begin(&g_storage, onAiPackReady, nullptr);
+    g_ai.setQuotaGate(consumeApiQuotaGate, nullptr);
     restoreClassFromConfig();
     applyConfigBrightness();
 
@@ -2090,13 +2182,9 @@ void setup() {
     g_audio.tick();
 
     g_voice.begin(&g_audio, &g_storage, onVoiceDone, nullptr);
-    if (g_config.data().geminiApiKey[0] != '\0') {
-        g_ai.setApiKey(g_config.data().geminiApiKey);
-        g_voice.setApiKey(g_config.data().geminiApiKey);
-    }
-    if (g_config.data().geminiTtsModel[0] != '\0') {
-        g_voice.setModel(g_config.data().geminiTtsModel);
-    }
+    g_voice.setQuotaGate(consumeApiQuotaGate, nullptr);
+    applyConfigGemini();
+    syncDailyApiQuota();
 
     g_netReady = g_net.begin(&g_config, &g_storage, g_nodeId, onNetFrameRx, onNetPortalSaved, nullptr);
 
