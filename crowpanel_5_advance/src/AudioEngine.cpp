@@ -19,7 +19,7 @@ constexpr uint32_t    kAudioTaskStack = 4096;
 constexpr UBaseType_t kAudioTaskPrio  = 3;
 constexpr BaseType_t  kAudioTaskCore  = 0;
 constexpr size_t      kChunkFrames    = 256;
-constexpr uint32_t    kAmpIdleOffMs   = 500;
+constexpr uint8_t     kDmaDescCount   = 6;
 constexpr uint32_t    kFsMutexWaitMs  = 1500;
 constexpr float       kTwoPi          = 6.283185307f;
 
@@ -104,7 +104,7 @@ bool parseWavHeader(File& file, WavFormatInfo& outInfo) {
 
 bool initI2sHardware(uint32_t sampleRate) {
     i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(kI2sPort, I2S_ROLE_MASTER);
-    chanCfg.dma_desc_num      = 6;
+    chanCfg.dma_desc_num      = kDmaDescCount;
     chanCfg.dma_frame_num     = static_cast<uint32_t>(kChunkFrames);
     chanCfg.auto_clear        = true;
 
@@ -171,7 +171,9 @@ void flushI2sSilence() {
     }
     static constexpr int16_t kSilentFrames[kChunkFrames * 2] = {0};
     size_t bytesWritten = 0;
-    i2s_channel_write(g_txChan, kSilentFrames, sizeof(kSilentFrames), &bytesWritten, 100);
+    for (uint8_t i = 0; i < kDmaDescCount; ++i) {
+        i2s_channel_write(g_txChan, kSilentFrames, sizeof(kSilentFrames), &bytesWritten, 100);
+    }
 }
 
 }  // namespace
@@ -268,14 +270,14 @@ void AudioEngine::tick() {
         return;
     }
 
-    if (ampWanted_ && !ampApplied_) {
+    // Keep the NS4168 amp stably enabled while unmuted to avoid STC8H1K28 turn-off pops.
+    const bool wantOn = !muted_ && (ampWanted_ || ampApplied_);
+    if (wantOn && !ampApplied_) {
         ampGateCb_(true);
         ampApplied_ = true;
-    } else if (!ampWanted_ && !playing_ && ampApplied_) {
-        if (millis() - lastAudioEndMs_ >= kAmpIdleOffMs) {
-            ampGateCb_(false);
-            ampApplied_ = false;
-        }
+    } else if (!wantOn && ampApplied_) {
+        ampGateCb_(false);
+        ampApplied_ = false;
     }
 }
 
@@ -377,9 +379,6 @@ void AudioEngine::audioTaskLoop() {
             flushI2sSilence();
             playing_        = false;
             lastAudioEndMs_ = millis();
-            if (uxQueueMessagesWaiting(cmdQueue_) == 0) {
-                ampWanted_ = false;
-            }
         }
     }
 }
@@ -486,13 +485,23 @@ void AudioEngine::handlePcmMono(const int16_t* samples, size_t count, uint32_t s
         return;
     }
 
+    const size_t rampFrames = (sampleRate * 10U) / 1000U;  // 10 ms anti-click fade-in/out
     int16_t stereoBuf[kChunkFrames * 2];
     size_t offset = 0;
     while (offset < count && !stopRequested_) {
         const size_t frames = ((count - offset) < kChunkFrames) ? (count - offset) : kChunkFrames;
-        const uint32_t gain = computeGainQ15();
+        const uint32_t baseGain = computeGainQ15();
         for (size_t i = 0; i < frames; ++i) {
-            const int16_t s = applyGainSample(samples[offset + i], gain);
+            const size_t idx = offset + i;
+            uint32_t gain = baseGain;
+            if (rampFrames > 0U) {
+                if (idx < rampFrames) {
+                    gain = (baseGain * static_cast<uint32_t>(idx)) / static_cast<uint32_t>(rampFrames);
+                } else if (count - idx < rampFrames) {
+                    gain = (baseGain * static_cast<uint32_t>(count - idx)) / static_cast<uint32_t>(rampFrames);
+                }
+            }
+            const int16_t s = applyGainSample(samples[idx], gain);
             stereoBuf[2U * i]      = s;
             stereoBuf[2U * i + 1U] = s;
         }

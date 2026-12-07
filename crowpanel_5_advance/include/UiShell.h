@@ -29,6 +29,8 @@ struct ShellCallbacks {
     void (*onShameOpened)()                                   = nullptr;
     void (*onPayPenance)()                                    = nullptr;
     void (*onCycleClass)()                                    = nullptr;
+    void (*onAiGenRequested)()                                = nullptr;
+    void (*onHearRumorRequested)()                            = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
     void (*onTestAudio)()                                     = nullptr;
     void (*onReloadFs)()                                      = nullptr;
@@ -167,6 +169,8 @@ private:
     static void onModeBtnEvent(lv_event_t* e);
     static void onDungeonActionEvent(lv_event_t* e);
     static void onCycleClassEvent(lv_event_t* e);
+    static void onAiGenEvent(lv_event_t* e);
+    static void onHearRumorEvent(lv_event_t* e);
     static void onMuteBtnEvent(lv_event_t* e);
     static void onDiagOpenEvent(lv_event_t* e);
     static void onDiagCloseEvent(lv_event_t* e);
@@ -222,6 +226,8 @@ private:
     lv_obj_t* stageViewport_     = nullptr;
     lv_obj_t* lblStageInfo_      = nullptr;
     lv_obj_t* btnNextClass_      = nullptr;
+    lv_obj_t* btnAiGen_          = nullptr;
+    lv_obj_t* btnHearRumor_      = nullptr;
 
     lv_obj_t* hudRoomPill_       = nullptr;
     lv_obj_t* lblHudRoom_        = nullptr;

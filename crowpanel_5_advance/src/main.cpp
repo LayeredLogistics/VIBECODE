@@ -25,6 +25,7 @@
 #include "TavernHub.h"
 #include "UiShell.h"
 #include "UiTheme.h"
+#include "VoiceEngine.h"
 #include "WalkOfShame.h"
 
 namespace {
@@ -74,6 +75,7 @@ sunkpint::NetBridge       g_net;
 sunkpint::MasterEngine    g_master;
 sunkpint::CoopEngine      g_coop;
 sunkpint::AiDirector      g_ai;
+sunkpint::VoiceEngine     g_voice;
 sunkpint::UiShell         g_ui;
 sunkpint::IsoRenderer     g_iso;
 sunkpint::IsoRoomState    g_room{};
@@ -104,6 +106,7 @@ void refreshIsoHighlights();
 void refreshDiagnosticsPanel();
 void refreshMasterWarRoomUi();
 void rebuildDungeonHand();
+void scheduleConfigSave();
 void scheduleHeroSave();
 void scheduleWorldSave();
 void triggerHeroKnockout();
@@ -143,6 +146,14 @@ void onOtaProgress(const char* stage, uint8_t pct, void*) {
     }
 }
 
+void onVoiceDone(bool ok, const char* statusMsg, void*) {
+    Serial.printf("[VOICE] %s: %s\n", ok ? "OK" : "ERR", (statusMsg != nullptr) ? statusMsg : "");
+    if (g_displayReady) {
+        g_ui.setInspectorText(ok ? "VOICE PLAYING" : "VOICE ERROR",
+                              (statusMsg != nullptr) ? statusMsg : "");
+    }
+}
+
 void onAiPackReady(const sunkpint::DailyDirectorPack& pack, bool ok, const char* statusMsg, void*) {
     if (!ok) {
         Serial.printf("[AI] Director failed: %s\n", (statusMsg != nullptr) ? statusMsg : "Unknown error");
@@ -167,7 +178,11 @@ void onAiPackReady(const sunkpint::DailyDirectorPack& pack, bool ok, const char*
                       pack.floorTheme, pack.bossName, static_cast<unsigned>(pack.bossHp), pack.tavernRumor);
         g_ui.setInspectorText("AI DIRECTOR READY", body);
     }
-    if (g_audioReady) g_audio.playTestChime();
+    if (pack.tavernRumor[0] != '\0' && (g_voice.hasApiKey() || g_voice.hasCachedSlot("rumor"))) {
+        g_voice.speak(pack.tavernRumor, "Gruff fantasy tavern barkeep", "rumor");
+    } else if (g_audioReady) {
+        g_audio.playTestChime();
+    }
 }
 
 sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
@@ -344,9 +359,9 @@ void restoreClassFromConfig() {
     restoreClassFromId(g_config.data().starterClass);
 }
 
-void scheduleClassSave() { g_configSavePending = true; g_configSaveRequestMs = millis(); }
-void scheduleHeroSave()  { g_heroSavePending   = true; g_heroSaveRequestMs   = millis(); }
-void scheduleWorldSave() { g_worldSavePending  = true; g_worldSaveRequestMs  = millis(); }
+void scheduleConfigSave() { g_configSavePending = true; g_configSaveRequestMs = millis(); }
+void scheduleHeroSave()   { g_heroSavePending   = true; g_heroSaveRequestMs   = millis(); }
+void scheduleWorldSave()  { g_worldSavePending  = true; g_worldSaveRequestMs  = millis(); }
 
 void refreshMasterWarRoomUi() {
     if (!g_displayReady || !g_config.isMaster()) return;
@@ -404,8 +419,16 @@ void serviceDeferredConfigSave(uint32_t now) {
     if (!isSafeForFlashWrite()) return;
     g_configSavePending = false;
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-    if (cls != nullptr && g_config.setStarterClass(cls->id) && g_config.save(g_storage)) {
-        Serial.printf("[CFG] Persisted starter_class=%s to /config.ini\n", cls->id);
+    if (cls != nullptr) g_config.setStarterClass(cls->id);
+    if (g_audioReady) {
+        g_config.mutableData().muted  = g_audio.isMuted();
+        g_config.mutableData().volume = g_audio.volume();
+    }
+    if (g_config.save(g_storage)) {
+        Serial.printf("[CFG] Persisted /config.ini (class=%s, vol=%u%%, mute=%s)\n",
+                      g_config.data().starterClass,
+                      static_cast<unsigned>(g_config.data().volume),
+                      g_config.data().muted ? "yes" : "no");
     }
 }
 
@@ -1306,8 +1329,40 @@ void onShellCycleClass() {
     g_activeClassIdx = static_cast<uint8_t>((g_activeClassIdx + 1U) % total);
     if (g_audioReady) g_audio.playTone(620, 40);
     syncActiveClassToUi();
-    scheduleClassSave();
+    scheduleConfigSave();
     scheduleHeroSave();
+    refreshDiagnosticsPanel();
+}
+
+void onShellAiGenRequested() {
+    ++g_tapCount;
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    char ctx[64];
+    std::snprintf(ctx, sizeof(ctx), "%s (Floor %u, %u online)",
+                  (cls != nullptr) ? cls->name : "Adventurer",
+                  static_cast<unsigned>(g_floorNum),
+                  static_cast<unsigned>(g_master.onlineCount()));
+    if (g_ai.requestDailyPack(g_floorNum, ctx)) {
+        g_ui.setInspectorText("AI DIRECTOR", "Summoning Gemini for tonight's\nfloor theme, boss & rumor...");
+        if (g_audioReady) g_audio.playTone(680, 45);
+    } else {
+        g_ui.setInspectorText("AI UNAVAILABLE", g_ai.lastStatus());
+        if (g_audioReady) g_audio.playTone(220, 60);
+    }
+    refreshDiagnosticsPanel();
+}
+
+void onShellHearRumorRequested() {
+    ++g_tapCount;
+    const sunkpint::DailyDirectorPack& p = g_ai.currentPack();
+    const bool cached = g_voice.hasCachedSlot("rumor");
+    if (g_voice.speak(p.tavernRumor, "Gruff fantasy tavern barkeep", "rumor")) {
+        g_ui.setInspectorText(cached ? "CACHED RUMOR" : "BARKEEP RUMOR", p.tavernRumor);
+        if (g_audioReady && !cached) g_audio.playTone(600, 40);
+    } else {
+        g_ui.setInspectorText("VOICE OFFLINE", g_voice.lastStatus());
+        if (g_audioReady) g_audio.playTone(220, 60);
+    }
     refreshDiagnosticsPanel();
 }
 
@@ -1353,7 +1408,9 @@ void onShellMuteToggled() {
     if (!g_audioReady) return;
     const bool nextMuted = !g_audio.isMuted();
     g_audio.setMuted(nextMuted);
+    g_config.mutableData().muted = nextMuted;
     if (!nextMuted) g_audio.playTone(660, 45);
+    scheduleConfigSave();
     refreshTopBar(); refreshDiagnosticsPanel();
 }
 
@@ -1503,17 +1560,7 @@ void handleOtaCli(const char* subCmd) {
 
 void handleAiCli(const char* subCmd) {
     if (startsWithIgnoreCase(subCmd, "GEN") && subCmd[3] == '\0') {
-        const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
-        char ctx[64];
-        std::snprintf(ctx, sizeof(ctx), "%s (Floor %u, %u online)",
-                      (cls != nullptr) ? cls->name : "Adventurer",
-                      static_cast<unsigned>(g_floorNum),
-                      static_cast<unsigned>(g_master.onlineCount()));
-        if (g_ai.requestDailyPack(g_floorNum, ctx)) {
-            Serial.println("[AI] Async Gemini request launched on Core 0...");
-        } else {
-            Serial.printf("[AI] Could not start: %s\n", g_ai.lastStatus());
-        }
+        onShellAiGenRequested();
         return;
     }
 
@@ -1536,6 +1583,51 @@ void handleAiCli(const char* subCmd) {
     Serial.println("[AI] Usage: AIKEY <gemini_key> | AI GEN | AI STATUS");
 }
 
+void handleVoiceCli(const char* subCmd) {
+    if (startsWithIgnoreCase(subCmd, "RUMOR") && subCmd[5] == '\0') {
+        onShellHearRumorRequested();
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "TAUNT") && subCmd[5] == '\0') {
+        const sunkpint::DailyDirectorPack& p = g_ai.currentPack();
+        if (g_voice.speak(p.bossTaunt, "Menacing comic fantasy dungeon boss", "taunt")) {
+            Serial.printf("[VOICE] Voicing boss taunt: \"%s\"\n", p.bossTaunt);
+        } else {
+            Serial.printf("[VOICE] Could not start: %s\n", g_voice.lastStatus());
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "CLEAR") && subCmd[5] == '\0') {
+        if (g_audioReady) g_audio.stop();
+        g_voice.clearCache();
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "NAME") && std::isspace(static_cast<unsigned char>(subCmd[4]))) {
+        const char* vName = skipSpaces(subCmd + 4);
+        if (*vName != '\0') {
+            g_voice.setVoice(vName);
+            Serial.printf("[VOICE] Prebuilt voice set to '%s'.\n", vName);
+        }
+        return;
+    }
+
+    if (*subCmd == '\0' || (startsWithIgnoreCase(subCmd, "STATUS") && subCmd[6] == '\0')) {
+        Serial.printf("[VOICE] State=%s | Key=%s | Cache=[rumor:%c taunt:%c say:%c] | Status=%s\n",
+                      sunkpint::VoiceEngine::stateName(g_voice.state()),
+                      g_voice.hasApiKey() ? "SET" : "UNSET",
+                      g_voice.hasCachedSlot("rumor") ? 'Y' : 'N',
+                      g_voice.hasCachedSlot("taunt") ? 'Y' : 'N',
+                      g_voice.hasCachedSlot("say") ? 'Y' : 'N',
+                      g_voice.lastStatus());
+        return;
+    }
+
+    Serial.println("[VOICE] Usage: SAY <text> | VOICE RUMOR | VOICE TAUNT | VOICE CLEAR | VOICE NAME <voice> | VOICE STATUS");
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
@@ -1553,11 +1645,51 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "AIKEY") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
         const char* key = skipSpaces(line + 5);
         g_ai.setApiKey(key);
-        Serial.printf("[AI] Gemini API key %s.\n", g_ai.hasApiKey() ? "configured in RAM" : "cleared");
+        g_voice.setApiKey(key);
+        std::snprintf(g_config.mutableData().geminiApiKey,
+                      sizeof(g_config.mutableData().geminiApiKey), "%s", key);
+        if (g_audioReady) g_audio.stop();
+        const bool saved = g_fsMounted && g_config.save(g_storage);
+        Serial.printf("[AI] Gemini API key %s (Director + Voice) | /config.ini: %s\n",
+                      g_ai.hasApiKey() ? "configured" : "cleared",
+                      saved ? "SAVED" : "RAM ONLY");
         return;
     }
     if (startsWithIgnoreCase(line, "AI") && (line[2] == '\0' || std::isspace(static_cast<unsigned char>(line[2])))) {
         handleAiCli(skipSpaces(line + 2));
+        return;
+    }
+    if (startsWithIgnoreCase(line, "SAY") && std::isspace(static_cast<unsigned char>(line[3]))) {
+        const char* text = skipSpaces(line + 3);
+        if (*text != '\0') {
+            if (g_voice.speak(text, "Gruff fantasy tavern narrator", "say")) {
+                Serial.printf("[VOICE] Speaking: \"%s\"\n", text);
+            } else {
+                Serial.printf("[VOICE] Could not start: %s\n", g_voice.lastStatus());
+            }
+        }
+        return;
+    }
+    if (startsWithIgnoreCase(line, "VOICE") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
+        handleVoiceCli(skipSpaces(line + 5));
+        return;
+    }
+    if (startsWithIgnoreCase(line, "VOL") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
+        const char* arg = skipSpaces(line + 3);
+        if (*arg != '\0' && g_audioReady) {
+            const unsigned long v = std::strtoul(arg, nullptr, 10);
+            const uint8_t clamped = (v > 100UL) ? 100U : static_cast<uint8_t>(v);
+            g_audio.setVolume(clamped);
+            g_config.mutableData().volume = clamped;
+            scheduleConfigSave();
+            g_audio.playTone(660, 45);
+            refreshDiagnosticsPanel();
+            Serial.printf("[AUDIO] Volume set to %u%% (queued for /config.ini)\n", static_cast<unsigned>(clamped));
+        } else {
+            Serial.printf("[AUDIO] Volume=%u%% Mute=%s\n",
+                          static_cast<unsigned>(g_audio.volume()),
+                          g_audio.isMuted() ? "ON" : "OFF");
+        }
         return;
     }
     if (startsWithIgnoreCase(line, "OTAURL") && (line[6] == '\0' || std::isspace(static_cast<unsigned char>(line[6])))) {
@@ -1768,7 +1900,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] AIKEY | AI [GEN|STATUS] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -1801,24 +1933,35 @@ void setup() {
     g_audioReady = g_audio.begin(&g_storage, DisplayDriver::setAmpEnabled);
     applyConfigAudio();
 
+    g_voice.begin(&g_audio, &g_storage, onVoiceDone, nullptr);
+    if (g_config.data().geminiApiKey[0] != '\0') {
+        g_ai.setApiKey(g_config.data().geminiApiKey);
+        g_voice.setApiKey(g_config.data().geminiApiKey);
+    }
+    if (g_config.data().geminiTtsModel[0] != '\0') {
+        g_voice.setModel(g_config.data().geminiTtsModel);
+    }
+
     g_netReady = g_net.begin(&g_config, &g_storage, g_nodeId, onNetFrameRx, onNetPortalSaved, nullptr);
 
     if (g_displayReady) {
         sunkpint::ShellCallbacks cb{};
-        cb.onModeChanged       = onShellModeChanged;
-        cb.onDockSlotTapped    = onShellDockTapped;
-        cb.onCardPlayed        = onShellCardPlayed;
-        cb.onCardDiscarded     = onShellCardDiscarded;
-        cb.onDungeonAction     = onShellDungeonAction;
-        cb.onEncounterChoice   = onShellEncounterChoice;
-        cb.onTavernSlotOpened  = onShellTavernSlotOpened;
-        cb.onTavernModalAction = onShellTavernModalAction;
-        cb.onShameOpened       = onShellShameOpened;
-        cb.onPayPenance        = onShellPayPenance;
-        cb.onCycleClass        = onShellCycleClass;
-        cb.onMuteToggled       = onShellMuteToggled;
-        cb.onTestAudio         = onShellTestAudio;
-        cb.onReloadFs          = onShellReloadFs;
+        cb.onModeChanged        = onShellModeChanged;
+        cb.onDockSlotTapped     = onShellDockTapped;
+        cb.onCardPlayed         = onShellCardPlayed;
+        cb.onCardDiscarded      = onShellCardDiscarded;
+        cb.onDungeonAction      = onShellDungeonAction;
+        cb.onEncounterChoice    = onShellEncounterChoice;
+        cb.onTavernSlotOpened   = onShellTavernSlotOpened;
+        cb.onTavernModalAction  = onShellTavernModalAction;
+        cb.onShameOpened        = onShellShameOpened;
+        cb.onPayPenance         = onShellPayPenance;
+        cb.onCycleClass         = onShellCycleClass;
+        cb.onAiGenRequested     = onShellAiGenRequested;
+        cb.onHearRumorRequested = onShellHearRumorRequested;
+        cb.onMuteToggled        = onShellMuteToggled;
+        cb.onTestAudio          = onShellTestAudio;
+        cb.onReloadFs           = onShellReloadFs;
         g_ui.init(cb);
         g_ui.setMasterMode(g_config.isMaster());
         g_isoReady = g_iso.init(g_ui.stageContainer(), onIsoTileTapped, nullptr);
@@ -1845,6 +1988,7 @@ void loop() {
     g_audio.tick();
     g_net.tick();
     g_ai.tick(isSafeForFlashWrite());
+    g_voice.tick(isSafeForFlashWrite());
     pollSerialCli();
 
     const uint32_t now = millis();

@@ -502,9 +502,18 @@ void UiShell::buildStage(lv_obj_t* scr) {
     lv_label_set_long_mode(lblStageInfo_, LV_LABEL_LONG_WRAP);
     lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_MID, 0, 14);
 
-    btnNextClass_ = makeActionBtn(stageViewport_, 0, 0, 220, 58, UiTheme::btnSlateStyle(), "NEXT CLASS >", nullptr);
-    lv_obj_align(btnNextClass_, LV_ALIGN_BOTTOM_MID, 0, -12);
+    // 3 tactile >=56px Tavern action buttons across the 536px viewport bottom
+    btnNextClass_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnSlateStyle(), "NEXT CLASS >", nullptr);
+    lv_obj_align(btnNextClass_, LV_ALIGN_BOTTOM_LEFT, 10, -10);
     lv_obj_add_event_cb(btnNextClass_, onCycleClassEvent, LV_EVENT_CLICKED, this);
+
+    btnAiGen_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnBrassStyle(), "AI GEN", nullptr);
+    lv_obj_align(btnAiGen_, LV_ALIGN_BOTTOM_MID, 0, -10);
+    lv_obj_add_event_cb(btnAiGen_, onAiGenEvent, LV_EVENT_CLICKED, this);
+
+    btnHearRumor_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnSlateStyle(), "HEAR RUMOR", nullptr);
+    lv_obj_align(btnHearRumor_, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
+    lv_obj_add_event_cb(btnHearRumor_, onHearRumorEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildDungeonHud() {
@@ -679,6 +688,8 @@ void UiShell::applyModeVisuals() {
         lv_obj_add_flag(lblStageSub_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(lblStageInfo_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(btnAiGen_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(btnHearRumor_, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_set_size(stage_, UiLayout::kScreenW, UiLayout::kStageH);
         lv_obj_set_style_pad_all(stage_, 0, LV_PART_MAIN);
@@ -700,6 +711,8 @@ void UiShell::applyModeVisuals() {
         lv_obj_clear_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageSub_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageInfo_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(btnAiGen_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(btnHearRumor_, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_add_flag(hudRoomPill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(hudToastPill_, LV_OBJ_FLAG_HIDDEN);
@@ -725,7 +738,7 @@ void UiShell::applyModeVisuals() {
             lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
             lv_label_set_text(lblStageSub_, "Tavern Hub  |  Double-tap any dock card to open");
             lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
-            setInspectorText("TAVERN HUB", "Cycle classes, double-tap dock cards, or tap DELVE FLOOR 1.");
+            setInspectorText("TAVERN HUB", "Cycle classes, summon AI, or tap DELVE FLOOR 1.");
         }
     }
     refreshStageViewport();
@@ -829,6 +842,8 @@ void UiShell::onModeBtnEvent(lv_event_t* e) {
 
 void UiShell::onDungeonActionEvent(lv_event_t* e) { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onDungeonAction) s->cb_.onDungeonAction(); }
 void UiShell::onCycleClassEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onCycleClass) s->cb_.onCycleClass(); }
+void UiShell::onAiGenEvent(lv_event_t* e)         { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onAiGenRequested) s->cb_.onAiGenRequested(); }
+void UiShell::onHearRumorEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onHearRumorRequested) s->cb_.onHearRumorRequested(); }
 void UiShell::onMuteBtnEvent(lv_event_t* e)       { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onMuteToggled) s->cb_.onMuteToggled(); }
 void UiShell::onDiagOpenEvent(lv_event_t* e)      { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(true); }
 void UiShell::onDiagCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(false); }
