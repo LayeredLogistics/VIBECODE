@@ -80,6 +80,9 @@ public:
 
     bool init(const ShellCallbacks& callbacks);
 
+    void setMasterMode(bool isMaster);
+    bool isMasterMode() const;
+
     void setMode(ShellMode mode);
     ShellMode mode() const;
 
@@ -95,6 +98,12 @@ public:
                               const char* subtitle,
                               const char* badge,
                               const char* inspectText);
+
+    // Updates the Desk Master War-Room Spire Cross-Section and live Chronicle Ticker.
+    void updateMasterWarRoom(const char* spireText,
+                             const char* chronicleText,
+                             uint8_t onlineCount,
+                             uint32_t worldTick);
 
     void animateCardPlay(uint8_t slotIdx, bool autoRedraw = true);
     void animateCardDiscard(uint8_t slotIdx, bool autoRedraw = true);
@@ -175,6 +184,7 @@ private:
 
     ShellCallbacks cb_{};
     ShellMode      mode_           = ShellMode::kTavern;
+    bool           masterMode_     = false;
     int8_t         selectedSlot_   = -1;
     int8_t         modalSlot_      = -1;
     bool           modalPlayable_  = false;
@@ -188,13 +198,18 @@ private:
     uint8_t         availableAp_    = 6;
     const CardDef*  dungeonHand_[kDockSlotCount] = {nullptr, nullptr, nullptr, nullptr};
 
-    char    bountySub_[28]     = "Pick a Contract";
-    char    bountyBadge_[12]   = "OPEN";
-    char    gossipSub_[28]     = "Rumors & Recaps";
-    uint8_t shameStrikes_      = 0;
-    char    shameSub_[28]      = "Strikes: 0";
-    char    shameBadge_[12]    = "CLEAN";
-    char    shameInspect_[160] = "No active Hangover, Dunce Cap, or Soul-Debt penalties.";
+    char     bountySub_[28]       = "Pick a Contract";
+    char     bountyBadge_[12]     = "OPEN";
+    char     gossipSub_[28]       = "Rumors & Recaps";
+    uint8_t  shameStrikes_        = 0;
+    char     shameSub_[28]        = "Strikes: 0";
+    char     shameBadge_[12]      = "CLEAN";
+    char     shameInspect_[160]   = "No active Hangover, Dunce Cap, or Soul-Debt penalties.";
+
+    uint8_t  masterOnline_        = 0;
+    uint32_t masterTick_          = 0;
+    char     masterSpire_[448]    = "SPIRE CROSS-SECTION\nAwaiting Player seats...";
+    char     masterChronicle_[320]= "- Master War-Room online.";
 
     lv_obj_t* topBar_            = nullptr;
     lv_obj_t* lblRoleSeat_       = nullptr;

@@ -2,13 +2,13 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phases 1–4 + Goal 5.1 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full persistent solo loop with jitter-free `800x20` x 2 Internal DMA SRAM LVGL draw buffers, PSRAM-allocated atomic `SaveManager` (`/saves/hero_save.json`), and now includes **Goal 5.1 (`NetBridge`)**: non-blocking Wi-Fi STA, first-boot SoftAP captive portal (`SunkenPint-Setup-XXXX` at `192.168.4.1`), MQTT binary frame bridge wrapping `shared/Protocol.h` (`PubSubClient`), live `NET:` status/IP/RSSI/TX/RX telemetry in the **SYS** Diagnostics modal, and `WIFI`/`MQTT`/`PORTAL` Serial CLI commands.
+**Status:** **Phases 1–4 + Goals 5.1 & 5.2 Complete & Hardware-Verified.** CrowPanel Advance 5.0 runs the full persistent solo loop with jitter-free `800x20` x 2 Internal DMA SRAM LVGL draw buffers, PSRAM-allocated atomic `SaveManager` (`/saves/hero_save.json`), `NetBridge` Wi-Fi/SoftAP captive portal + MQTT binary frame bridge, and now includes **Goal 5.2 (`MasterEngine` + War-Room UI)**: `role=master` Desk Master Server tracking up to 8 Player seats, Spire Cross-Section + live Chronicle Ticker display, `PLAYER_STATUS` / `WORLD_STATE` MQTT sync ticks, PSRAM-safe atomic `/saves/world_state.json` persistence, and `ROLE`/`WORLD`/`SIMSEAT` Serial CLI commands.
 
 ## Exact Next Task
-> **Phase 5 — Goal 5.2 (Master War-Room `role=master`):**
-> 1. Implement a dedicated `MasterEngine` (`MasterEngine.h/.cpp`) active when `role=master` that tracks connected Player seats (`1..8`), live heartbeats, active floor/room, HP, gold, and Walk-of-Shame strikes, persisting authoritative world state to Master LittleFS (`/saves/world_state.json`).
-> 2. Add a Master War-Room UI view (Spire Cross-Section showing active player seats + live Chronicle Ticker of kills, knockouts, and bounties) to `UiShell` when `role=master`.
-> 3. Broadcast `MeshProto::MsgType::WORLD_STATE` ticks over MQTT (`NetBridge`) so Player handhelds stay synced with the Desk Master.
+> **Phase 5 — Goal 5.3 (Drop-In Co-Op & Mischief Cards):**
+> 1. Extend `shared/Protocol.h` with packed `MischiefCastPayload` and `CoopSyncPayload` structs so Tavern players can fire remote *Mischief Cards* (`Suddenly, Bees!`, `Buttered Floor`, `Mystery Meat`) into an active delve over MQTT.
+> 2. Add a Tavern **Mischief** targeting flow (pick an online delving seat + cast a Mischief card) and incoming Mischief receiver in Dungeon mode (applies AoE bees, greased-floor slide/trip, or mystery meat roulette with floating popups, screen-shake, and Chronicle log).
+> 3. Render allied drop-in players (`IsoEntityKind::kAlly`) on the 5x4 isometric stage when multiple seats occupy the same Floor/Room, and add `MISCHIEF` Serial CLI for single-board testing.
 
 ## Current Verified Baseline
 - [x] **Goal 0.1:** Root `platformio.ini` (`src_dir = .`), root `include/lv_conf.h`, and dual-env build structure established.
@@ -28,6 +28,7 @@
 - [x] **Goal 4.2 — Gear, Banking & Scaling Penance Verified:** `GearVault.h/.cpp` integrated with PSRAM `/game_data/loot_tables.json` (`32 × 32 × 24` = 24,576+ procedural items, expandable to `48 × 48 × 36` via OTA/Master), 8 equipment slots (`Main`, `Off`, `Armor`, `Head`, `Feet`, `Ring 1`, `Ring 2`, `Neck/Trinket`) with live stat rollups, weightless 24-slot Delve Backpack + 32-slot safe Tavern Footlocker + 4-way sorting, split Carried/Vaulted Gold (`BANK ALL`), scaling Walk-of-Shame repeat-offender confiscation (1–2 highest-rarity backpack items, `-15%` to `-35%` carried gold, `+25%` to `+50%` shop surcharge, `-1` to `-2` AP), Penance Bounty strike relief, and Serial `LOOT`/`BANK`/`BAG`/`SORT` CLI.
 - [x] **Goal 4.3 — Atomic Local Saves & Display Stability Verified:** `SaveManager.h/.cpp` + `main.cpp` allocate the ~7.5 KB `HeroSaveSnapshot` in PSRAM (`ps_calloc`) and zero it in-place with `std::memset` during `SaveManager::load()`. `DisplayDriver.cpp` allocates LVGL double draw buffers (`800x20` x 2, 64 KB) in Internal DMA SRAM to eliminate PSRAM bus contention and RGB565 scanline jitter.
 - [x] **Goal 5.1 — Wi-Fi Portal & MQTT Bridge Verified:** Added `knolleary/PubSubClient@^2.8` to `platformio.ini`; implemented `NetBridge.h/.cpp` with non-blocking Wi-Fi STA, first-boot SoftAP captive portal (`SunkenPint-Setup-XXXX` at `192.168.4.1`) with MSPI-safe deferred `/config.ini` save, and MQTT binary frame transport wrapping `shared/Protocol.h` (`<prefix>/frames`, CRC16 validation, self-echo drop). Surfaced live `NET:` state, IP, RSSI, and TX/RX counters in **SYS** Diagnostics (`UiShell.h/.cpp`) and added `WIFI`, `MQTT`, and `PORTAL` Serial CLI commands (`main.cpp`).
+- [x] **Goal 5.2 — Master War-Room (`role=master`) Verified:** Added `MsgType::PLAYER_STATUS` + packed `PlayerStatusPayload` to `shared/Protocol.h`; implemented `MasterEngine.h/.cpp` tracking 8 player seats, online/stale timeouts, live Chronicle Ticker ring buffer, and PSRAM-safe atomic `/saves/world_state.json` persistence. Added Master War-Room Spire Cross-Section & Chronicle Ticker view to `UiShell.h/.cpp`, wired `WORLD_STATE`/`PLAYER_STATUS` MQTT broadcasts, and added `ROLE`, `WORLD`, and `SIMSEAT` Serial CLI commands (`main.cpp`).
 
 ## Locked Hardware & Build Truths (`DO NOT CHANGE`)
 - **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance` so toolbar Upload never overwrites the CrowPanel with `heltec_v4_r8`.
@@ -70,7 +71,7 @@
 
 ### Phase 5: 8-Player Wi-Fi Relay, Master Mode & Remote OTA
 - [x] **Goal 5.1 — Wi-Fi Portal & MQTT Bridge**
-- [ ] **Goal 5.2 — Master War-Room (`role=master`):** Implement authoritative world state persistence on Master LittleFS plus Spire Cross-Section and live Chronicle Ticker UI.
+- [x] **Goal 5.2 — Master War-Room (`role=master`)**
 - [ ] **Goal 5.3 — Drop-In Co-Op & Mischief Cards:** Enable shared-room co-op combat and remote *Mischief Cards* sent from town into active runs.
 - [ ] **Goal 5.4 — Two-Tier Remote Wi-Fi OTA:** Implement `OtaUpdater` for Tier-1 LittleFS `manifest.json` asset sync and Tier-2 HTTPS SHA256-verified `firmware.bin` updates.
 

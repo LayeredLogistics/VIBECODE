@@ -117,6 +117,13 @@ bool UiShell::init(const ShellCallbacks& callbacks) {
     return true;
 }
 
+void UiShell::setMasterMode(bool isMaster) {
+    masterMode_ = isMaster;
+    if (initialized_) applyModeVisuals();
+}
+
+bool UiShell::isMasterMode() const { return masterMode_; }
+
 void UiShell::setMode(ShellMode mode) {
     if (!initialized_) return;
     closeCardModal();
@@ -189,6 +196,24 @@ void UiShell::setWalkOfShameStatus(uint8_t strikes, const char* subtitle,
     if (badge != nullptr)       std::snprintf(shameBadge_, sizeof(shameBadge_), "%s", badge);
     if (inspectText != nullptr) std::snprintf(shameInspect_, sizeof(shameInspect_), "%s", inspectText);
     if (initialized_ && mode_ == ShellMode::kTavern) refreshDockCards();
+}
+
+void UiShell::updateMasterWarRoom(const char* spireText,
+                                  const char* chronicleText,
+                                  uint8_t onlineCount,
+                                  uint32_t worldTick) {
+    masterOnline_ = onlineCount;
+    masterTick_   = worldTick;
+    if (spireText != nullptr)     std::snprintf(masterSpire_, sizeof(masterSpire_), "%s", spireText);
+    if (chronicleText != nullptr) std::snprintf(masterChronicle_, sizeof(masterChronicle_), "%s", chronicleText);
+
+    if (initialized_ && masterMode_ && mode_ == ShellMode::kTavern) {
+        lv_label_set_text_fmt(lblStageSub_, "Desk Master Server  |  Tick #%lu  |  Online: %u/8",
+                              static_cast<unsigned long>(masterTick_),
+                              static_cast<unsigned>(masterOnline_));
+        refreshStageViewport();
+        setInspectorText("CHRONICLE TICKER", masterChronicle_);
+    }
 }
 
 void UiShell::animateCardPlay(uint8_t slotIdx, bool autoRedraw) {
@@ -675,7 +700,6 @@ void UiShell::applyModeVisuals() {
         lv_obj_clear_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageSub_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageInfo_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_add_flag(hudRoomPill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(hudToastPill_, LV_OBJ_FLAG_HIDDEN);
@@ -688,10 +712,21 @@ void UiShell::applyModeVisuals() {
         lv_obj_set_style_border_width(stageViewport_, 2, LV_PART_MAIN);
         lv_obj_set_style_radius(stageViewport_, 8, LV_PART_MAIN);
 
-        lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
-        lv_label_set_text(lblStageSub_, "Tavern Hub  |  Double-tap any dock card to open");
-        lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
-        setInspectorText("TAVERN HUB", "Cycle classes, double-tap dock cards, or tap DELVE FLOOR 1.");
+        if (masterMode_) {
+            lv_obj_add_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(lblStageBanner_, "THE SUNKEN PINT: WAR-ROOM");
+            lv_label_set_text_fmt(lblStageSub_, "Desk Master Server  |  Tick #%lu  |  Online: %u/8",
+                                  static_cast<unsigned long>(masterTick_),
+                                  static_cast<unsigned>(masterOnline_));
+            lv_label_set_text(lblModeToggle_, "PREVIEW DUNGEON");
+            setInspectorText("CHRONICLE TICKER", masterChronicle_);
+        } else {
+            lv_obj_clear_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
+            lv_label_set_text(lblStageSub_, "Tavern Hub  |  Double-tap any dock card to open");
+            lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
+            setInspectorText("TAVERN HUB", "Cycle classes, double-tap dock cards, or tap DELVE FLOOR 1.");
+        }
     }
     refreshStageViewport();
     refreshDockCards();
@@ -699,6 +734,16 @@ void UiShell::applyModeVisuals() {
 
 void UiShell::refreshStageViewport() {
     if (mode_ == ShellMode::kDungeon) return;
+    if (masterMode_) {
+        lv_obj_set_style_text_align(lblStageInfo_, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        lv_obj_set_width(lblStageInfo_, UiLayout::kStageW - 44);
+        lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_LEFT, 10, 10);
+        lv_label_set_text(lblStageInfo_, masterSpire_);
+        return;
+    }
+
+    lv_obj_set_style_text_align(lblStageInfo_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_width(lblStageInfo_, UiLayout::kStageW - 56);
     lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_MID, 0, 12);
     if (activeClass_ != nullptr) {
         lv_label_set_text_fmt(

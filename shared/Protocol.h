@@ -33,6 +33,7 @@ enum class MsgType : uint8_t {
     LORA_TX_REQUEST = 0x04,  // Command from HMI to Heltec V4 R8 to transmit over LoRa
     WORLD_STATE     = 0x05,  // Simulation / realm state sync tick
     NODE_COMMAND    = 0x06,  // Reboot, radio preset change, screen sleep, etc.
+    PLAYER_STATUS   = 0x07,  // Live player seat telemetry (floor, room, HP, gold, strikes)
     ACK             = 0x7F   // Packet acknowledgment
 };
 
@@ -106,6 +107,18 @@ struct NodeCommandPayload {
     uint32_t param32;
 };
 
+struct PlayerStatusPayload {
+    uint8_t  seatId;         // 1..8
+    uint8_t  floorNum;       // 0 = Tavern, 1+ = Cellar Floor
+    uint8_t  roomNum;        // 1..4
+    uint8_t  strikes;        // Walk-of-Shame strike count
+    uint16_t hp;
+    uint16_t maxHp;
+    uint32_t totalGold;
+    uint8_t  flags;          // bit0 = inDungeon, bit1 = dunceCap
+    char     heroName[NODE_NAME_LEN];
+};
+
 struct AckPayload {
     uint16_t ackedSeqNum;
     uint8_t  ackedMsgType;
@@ -128,6 +141,7 @@ static_assert(sizeof(TelemetryEnvPayload) <= MAX_PAYLOAD_SIZE, "TelemetryEnvPayl
 static_assert(sizeof(LoraPacketPayload) <= MAX_PAYLOAD_SIZE, "LoraPacketPayload exceeds MTU");
 static_assert(sizeof(WorldStatePayload) <= MAX_PAYLOAD_SIZE, "WorldStatePayload exceeds MTU");
 static_assert(sizeof(NodeCommandPayload) <= MAX_PAYLOAD_SIZE, "NodeCommandPayload exceeds MTU");
+static_assert(sizeof(PlayerStatusPayload) <= MAX_PAYLOAD_SIZE, "PlayerStatusPayload exceeds MTU");
 
 // ============================================================================
 // 4. INLINE CRC16-CCITT (0x1021, INIT 0xFFFF) & FRAME HELPERS
