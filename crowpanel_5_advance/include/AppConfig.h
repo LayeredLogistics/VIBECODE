@@ -44,9 +44,10 @@ struct AppConfigData {
     char geminiTtsModel[48] = "gemini-3.8-flash-tts";
 
     // Local hardware preferences
-    uint8_t volume = 75;      // 0..100
+    uint8_t volume = 75;       // 0..100 (SFX / tones / WAVs)
+    uint8_t voiceVolume = 85;  // 0..100 (TTS / voice PCM)
     bool muted = false;
-    uint8_t brightness = 85;  // 10..100
+    uint8_t brightness = 85;   // 10..100
 };
 
 class AppConfig {

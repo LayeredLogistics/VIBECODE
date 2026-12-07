@@ -258,7 +258,7 @@ void UiShell::updateDiagnostics(const DiagTelemetry& diag) {
         "LITTLEFS: %s (%lu/%lu KB)  |  CFG: %s\n"
         "GAMEDATA: %u cls / %u cards / %u mobs / %u curses\n"
         "MEM: SRAM %u KB  |  PSRAM %u KB  |  TAPS: %lu\n"
-        "RTC (0x51): %s%s  |  I2S: %s (VOL %u%% %s)\n"
+        "RTC (0x51): %s%s  |  I2S: %s (SFX %u%% / VOX %u%% %s)\n"
         "NET: %s (%s, %ddBm)  |  TX %lu / RX %lu",
         static_cast<unsigned long>(diag.nodeId), static_cast<unsigned long>(diag.uptimeSec),
         static_cast<unsigned>(diag.seqNum), diag.crcOk ? "OK" : "ERR",
@@ -271,7 +271,7 @@ void UiShell::updateDiagnostics(const DiagTelemetry& diag) {
         static_cast<unsigned long>(diag.tapCount),
         diag.rtcPresent ? "OK" : "MISSING", diag.rtcLowBatt ? " [VL]" : "",
         diag.audioReady ? "OK" : "FAIL", static_cast<unsigned>(diag.volumePct),
-        diag.muted ? "MUTED" : "ON",
+        static_cast<unsigned>(diag.voiceVolumePct), diag.muted ? "MUTED" : "ON",
         diag.netState, diag.netIp, static_cast<int>(diag.netRssiDbm),
         static_cast<unsigned long>(diag.netTxFrames),
         static_cast<unsigned long>(diag.netRxFrames)
@@ -502,7 +502,6 @@ void UiShell::buildStage(lv_obj_t* scr) {
     lv_label_set_long_mode(lblStageInfo_, LV_LABEL_LONG_WRAP);
     lv_obj_align(lblStageInfo_, LV_ALIGN_TOP_MID, 0, 14);
 
-    // 3 tactile >=56px Tavern action buttons across the 536px viewport bottom
     btnNextClass_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnSlateStyle(), "NEXT CLASS >", nullptr);
     lv_obj_align(btnNextClass_, LV_ALIGN_BOTTOM_LEFT, 10, -10);
     lv_obj_add_event_cb(btnNextClass_, onCycleClassEvent, LV_EVENT_CLICKED, this);
@@ -579,16 +578,21 @@ void UiShell::buildDiagnosticsModal(lv_obj_t* scr) {
     lv_obj_add_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t* box = lv_obj_create(diagBackdrop_);
     lv_obj_remove_style_all(box); lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
-    lv_obj_set_size(box, 680, 340); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(box, 700, 356); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
     makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "HARDWARE DIAGNOSTICS");
     lblDiagBody_ = makeLabel(box, UiTheme::fontSmall(), UiColors::kTextParchment, "Collecting...");
-    lv_obj_set_pos(lblDiagBody_, 0, 38); lv_obj_set_size(lblDiagBody_, 644, 180);
+    lv_obj_set_pos(lblDiagBody_, 0, 34); lv_obj_set_size(lblDiagBody_, 664, 148);
     lv_label_set_long_mode(lblDiagBody_, LV_LABEL_LONG_WRAP);
 
-    lv_obj_add_event_cb(makeActionBtn(box, 0, 242, 200, 60, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr), onDiagAudioEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 222, 242, 200, 60, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr), onDiagReloadEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 444, 242, 200, 60, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr), onDiagCloseEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 0, 190, 158, 52, UiTheme::btnSlateStyle(), "SFX -10%", nullptr), onDiagSfxMinusEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 168, 190, 158, 52, UiTheme::btnSlateStyle(), "SFX +10%", nullptr), onDiagSfxPlusEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 338, 190, 158, 52, UiTheme::btnSlateStyle(), "VOX -10%", nullptr), onDiagVoxMinusEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 506, 190, 158, 52, UiTheme::btnSlateStyle(), "VOX +10%", nullptr), onDiagVoxPlusEvent, LV_EVENT_CLICKED, this);
+
+    lv_obj_add_event_cb(makeActionBtn(box, 0, 254, 214, 58, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr), onDiagAudioEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 225, 254, 214, 58, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr), onDiagReloadEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 450, 254, 214, 58, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr), onDiagCloseEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildCardModal(lv_obj_t* scr) {
@@ -847,6 +851,10 @@ void UiShell::onHearRumorEvent(lv_event_t* e)     { auto* s = static_cast<UiShel
 void UiShell::onMuteBtnEvent(lv_event_t* e)       { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onMuteToggled) s->cb_.onMuteToggled(); }
 void UiShell::onDiagOpenEvent(lv_event_t* e)      { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(true); }
 void UiShell::onDiagCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->openDiagnostics(false); }
+void UiShell::onDiagSfxMinusEvent(lv_event_t* e)  { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onAdjustSfxVol) s->cb_.onAdjustSfxVol(-10); }
+void UiShell::onDiagSfxPlusEvent(lv_event_t* e)   { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onAdjustSfxVol) s->cb_.onAdjustSfxVol(10); }
+void UiShell::onDiagVoxMinusEvent(lv_event_t* e)  { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onAdjustVoiceVol) s->cb_.onAdjustVoiceVol(-10); }
+void UiShell::onDiagVoxPlusEvent(lv_event_t* e)   { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onAdjustVoiceVol) s->cb_.onAdjustVoiceVol(10); }
 void UiShell::onDiagAudioEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onTestAudio) s->cb_.onTestAudio(); }
 void UiShell::onDiagReloadEvent(lv_event_t* e)    { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s && s->cb_.onReloadFs) s->cb_.onReloadFs(); }
 void UiShell::onCardCloseEvent(lv_event_t* e)     { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->closeCardModal(); }

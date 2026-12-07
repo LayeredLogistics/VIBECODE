@@ -134,6 +134,7 @@ bool AppConfig::save(StorageManager& storage) const {
         "\n"
         "[hardware]\n"
         "volume=%u\n"
+        "voice_volume=%u\n"
         "muted=%s\n"
         "brightness=%u\n",
         roleName(),
@@ -154,6 +155,7 @@ bool AppConfig::save(StorageManager& storage) const {
         data_.geminiModel,
         data_.geminiTtsModel,
         static_cast<unsigned>(data_.volume),
+        static_cast<unsigned>(data_.voiceVolume),
         data_.muted ? "true" : "false",
         static_cast<unsigned>(data_.brightness));
 
@@ -210,10 +212,11 @@ void AppConfig::logSummary() const {
                   data_.mqttHost[0] ? data_.mqttHost : "<unset>",
                   static_cast<unsigned>(data_.mqttPort),
                   data_.mqttPrefix);
-    Serial.printf("[CFG] OTA auto=%s | Gemini key=%s | Vol=%u%% (mute=%s) | Bright=%u%%\n",
+    Serial.printf("[CFG] OTA auto=%s | Gemini key=%s | SFX=%u%% | Voice=%u%% (mute=%s) | Bright=%u%%\n",
                   data_.otaAutoCheck ? "on" : "off",
                   data_.geminiApiKey[0] ? "<set>" : "<unset>",
                   static_cast<unsigned>(data_.volume),
+                  static_cast<unsigned>(data_.voiceVolume),
                   data_.muted ? "yes" : "no",
                   static_cast<unsigned>(data_.brightness));
 }
@@ -291,6 +294,10 @@ bool AppConfig::applyKeyValue(const char* key, const char* value) {
     }
     if (equalsIgnoreCase(key, "volume")) {
         data_.volume = static_cast<uint8_t>(parseUint(value, 0, 100, data_.volume));
+        return true;
+    }
+    if (equalsIgnoreCase(key, "voice_volume")) {
+        data_.voiceVolume = static_cast<uint8_t>(parseUint(value, 0, 100, data_.voiceVolume));
         return true;
     }
     if (equalsIgnoreCase(key, "muted")) {

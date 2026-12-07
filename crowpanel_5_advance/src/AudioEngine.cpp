@@ -109,6 +109,7 @@ AudioEngine::~AudioEngine() {
         vTaskDelete(taskHandle_);
         taskHandle_ = nullptr;
     }
+    drainAndFreeQueue();
     if (cmdQueue_ != nullptr) {
         vQueueDelete(cmdQueue_);
         cmdQueue_ = nullptr;
@@ -198,12 +199,24 @@ void AudioEngine::tick() {
     }
 }
 
+void AudioEngine::drainAndFreeQueue() {
+    if (cmdQueue_ == nullptr) return;
+    AudioCmd queued{};
+    while (xQueueReceive(cmdQueue_, &queued, 0) == pdTRUE) {
+        if (queued.kind == CmdKind::kPcmMono &&
+            queued.takeOwnership &&
+            queued.pcmSamples != nullptr) {
+            std::free(queued.pcmSamples);
+        }
+    }
+}
+
 void AudioEngine::stop() {
     if (!ready_) return;
     stopFlag_ = true;
+    drainAndFreeQueue();
     AudioCmd cmd{};
     cmd.kind = CmdKind::kStop;
-    xQueueReset(cmdQueue_);
     xQueueSend(cmdQueue_, &cmd, 0);
 }
 
@@ -215,6 +228,12 @@ void AudioEngine::setVolume(uint8_t volumePct) {
 }
 
 uint8_t AudioEngine::volume() const { return volumePct_; }
+
+void AudioEngine::setVoiceVolume(uint8_t volumePct) {
+    voiceVolPct_ = (volumePct > 100U) ? 100U : volumePct;
+}
+
+uint8_t AudioEngine::voiceVolume() const { return voiceVolPct_; }
 
 void AudioEngine::setMuted(bool muted) {
     muted_ = muted;
@@ -248,11 +267,10 @@ bool AudioEngine::playTestChime() {
 bool AudioEngine::playSplashFanfare() {
     if (!ready_ || muted_ || volumePct_ == 0U) return false;
     constexpr uint32_t kRate    = 24000;
-    constexpr size_t   kSamples = (kRate * 145U) / 100U;  // 1.45s synchronized fanfare
+    constexpr size_t   kSamples = (kRate * 145U) / 100U;
     int16_t* buf = allocPcmPsram(kSamples);
     if (buf == nullptr) return playTestChime();
 
-    // Row 1 ("DUNGEONS"): 8 ascending oak plaque clicks + sub-bass impact thud
     static constexpr float kRow1Notes[8] = {293.66f, 329.63f, 349.23f, 392.00f, 440.00f, 493.88f, 523.25f, 587.33f};
     for (size_t i = 0; i < 8U; ++i) {
         addDampedSweep(buf, kSamples, kRate, 0.11f + static_cast<float>(i) * 0.038f,
@@ -260,7 +278,6 @@ bool AudioEngine::playSplashFanfare() {
     }
     addDampedSweep(buf, kSamples, kRate, 0.43f, 0.14f, 118.0f, 54.0f, 11500.0f, 0.35f);
 
-    // Row 2 ("& DUMBASSES"): 10 punchy brass-trimmed clicks + heavy double slam
     static constexpr float kRow2Notes[10] = {329.63f, 369.99f, 392.00f, 440.00f, 493.88f, 523.25f, 587.33f, 659.25f, 698.46f, 783.99f};
     for (size_t i = 0; i < 10U; ++i) {
         addDampedSweep(buf, kSamples, kRate, 0.47f + static_cast<float>(i) * 0.038f,
@@ -269,7 +286,6 @@ bool AudioEngine::playSplashFanfare() {
     addDampedSweep(buf, kSamples, kRate, 0.87f, 0.17f, 102.0f, 46.0f, 13000.0f, 0.40f);
     addDampedSweep(buf, kSamples, kRate, 0.93f, 0.11f, 145.0f, 74.0f, 7500.0f, 0.30f);
 
-    // "~ THE SUNKEN PINT ~" warm tavern brass chord swell (D3 + A3 + F#4 + A4 -> D5)
     addSustainedNote(buf, kSamples, kRate, 0.96f, 0.46f, 146.83f, 5200.0f, 0.0f);
     addSustainedNote(buf, kSamples, kRate, 0.98f, 0.44f, 220.00f, 4800.0f, 0.0f);
     addSustainedNote(buf, kSamples, kRate, 1.00f, 0.42f, 369.99f, 5200.0f, 0.0f);
@@ -282,10 +298,31 @@ bool AudioEngine::playSplashFanfare() {
     return true;
 }
 
+bool AudioEngine::playDungeonDitty() {
+    if (!ready_ || muted_ || volumePct_ == 0U) return false;
+    constexpr uint32_t kRate    = 24000;
+    constexpr size_t   kSamples = (kRate * 56U) / 100U;  // 0.56s jaunty cellar ditty
+    int16_t* buf = allocPcmPsram(kSamples);
+    if (buf == nullptr) return playTone(440, 80);
+
+    // Quick tavern-to-cellar cadence: A3 -> C4 -> E4 -> D4 -> A2 low thud
+    addSustainedNote(buf, kSamples, kRate, 0.00f, 0.11f, 220.00f, 5800.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.11f, 0.11f, 261.63f, 6200.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.22f, 0.11f, 329.63f, 6600.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.33f, 0.12f, 293.66f, 6400.0f, 0.0f);
+    addDampedSweep(buf, kSamples, kRate, 0.42f, 0.13f, 110.00f, 55.00f, 8800.0f, 0.25f);
+
+    if (!playPcmMono(buf, kSamples, kRate, /*takeOwnership=*/true)) {
+        std::free(buf);
+        return false;
+    }
+    return true;
+}
+
 bool AudioEngine::playWoodKnock() {
     if (!ready_ || muted_ || volumePct_ == 0U) return false;
     constexpr uint32_t kRate    = 24000;
-    constexpr size_t   kSamples = (kRate * 45U) / 1000U;  // 45 ms warm oak knock
+    constexpr size_t   kSamples = (kRate * 45U) / 1000U;
     int16_t* buf = allocPcmPsram(kSamples);
     if (buf == nullptr) return playTone(190, 25);
 
@@ -302,14 +339,14 @@ bool AudioEngine::playWoodKnock() {
 bool AudioEngine::playTromboneFail() {
     if (!ready_ || muted_ || volumePct_ == 0U) return false;
     constexpr uint32_t kRate    = 24000;
-    constexpr size_t   kSamples = (kRate * 115U) / 100U;  // 1.15s wah-wah-wah-waaaah
+    constexpr size_t   kSamples = (kRate * 115U) / 100U;
     int16_t* buf = allocPcmPsram(kSamples);
     if (buf == nullptr) return playTone(196, 220);
 
-    addSustainedNote(buf, kSamples, kRate, 0.02f, 0.20f, 233.08f, 9500.0f, 0.0f);    // Bb3
-    addSustainedNote(buf, kSamples, kRate, 0.24f, 0.20f, 220.00f, 9500.0f, 0.0f);    // A3
-    addSustainedNote(buf, kSamples, kRate, 0.46f, 0.20f, 207.65f, 9500.0f, 0.0f);    // Ab3
-    addSustainedNote(buf, kSamples, kRate, 0.68f, 0.44f, 196.00f, 10200.0f, 0.018f); // G3 + vibrato
+    addSustainedNote(buf, kSamples, kRate, 0.02f, 0.20f, 233.08f, 9500.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.24f, 0.20f, 220.00f, 9500.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.46f, 0.20f, 207.65f, 9500.0f, 0.0f);
+    addSustainedNote(buf, kSamples, kRate, 0.68f, 0.44f, 196.00f, 10200.0f, 0.018f);
 
     if (!playPcmMono(buf, kSamples, kRate, /*takeOwnership=*/true)) {
         std::free(buf);
@@ -328,7 +365,7 @@ bool AudioEngine::playWav(const char* path) {
 
 bool AudioEngine::playPcmMono(int16_t* samples, size_t sampleCount, uint32_t sampleRate, bool takeOwnership) {
     if (!ready_ || samples == nullptr || sampleCount == 0U) return false;
-    if (muted_ || volumePct_ == 0U) return false;
+    if (muted_ || voiceVolPct_ == 0U) return false;
     AudioCmd cmd{};
     cmd.kind          = CmdKind::kPcmMono;
     cmd.pcmSamples    = samples;
@@ -354,7 +391,8 @@ void AudioEngine::runTaskLoop() {
             flushSilence(40);
             continue;
         }
-        if (muted_ || volumePct_ == 0U) {
+        const uint8_t activeGain = (cmd.kind == CmdKind::kPcmMono) ? voiceVolPct_ : volumePct_;
+        if (muted_ || activeGain == 0U) {
             if (cmd.kind == CmdKind::kPcmMono && cmd.takeOwnership && cmd.pcmSamples != nullptr) {
                 std::free(cmd.pcmSamples);
             }
@@ -397,11 +435,11 @@ void AudioEngine::updateSampleRate(uint32_t rateHz) {
     i2s_channel_enable(txChan_);
 }
 
-void AudioEngine::writeScaledStereo(const int16_t* monoSamples, size_t count) {
+void AudioEngine::writeScaledStereo(const int16_t* monoSamples, size_t count, uint8_t gainPct) {
     if (txChan_ == nullptr || monoSamples == nullptr || count == 0U) return;
 
     int16_t stereoBuf[kChunkFrames * 2];
-    const int32_t gain = static_cast<int32_t>(muted_ ? 0U : volumePct_);
+    const int32_t gain = static_cast<int32_t>(muted_ ? 0U : gainPct);
 
     size_t offset = 0;
     while (offset < count && !stopFlag_) {
@@ -455,7 +493,7 @@ void AudioEngine::renderTone(uint16_t freqHz, uint32_t durationMs) {
             phase += phaseStep;
             if (phase >= kTwoPi) phase -= kTwoPi;
         }
-        writeScaledStereo(chunk, batch);
+        writeScaledStereo(chunk, batch, volumePct_);
         produced += batch;
     }
 }
@@ -546,13 +584,13 @@ void AudioEngine::renderWavFile(const char* path) {
     while (frameIdx < totalFrames && !stopFlag_) {
         const size_t batch = (totalFrames - frameIdx > kChunkFrames) ? kChunkFrames : (totalFrames - frameIdx);
         if (channels == 1U) {
-            writeScaledStereo(pcmPtr + frameIdx, batch);
+            writeScaledStereo(pcmPtr + frameIdx, batch, volumePct_);
         } else {
             for (size_t i = 0; i < batch; ++i) {
                 const size_t sIdx = (frameIdx + i) * 2U;
                 monoBuf[i] = static_cast<int16_t>((static_cast<int32_t>(pcmPtr[sIdx]) + pcmPtr[sIdx + 1U]) / 2);
             }
-            writeScaledStereo(monoBuf, batch);
+            writeScaledStereo(monoBuf, batch, volumePct_);
         }
         frameIdx += batch;
     }
@@ -575,7 +613,7 @@ void AudioEngine::renderPcmBuffer(int16_t* samples, size_t count, uint32_t sampl
         }
     }
 
-    writeScaledStereo(samples, count);
+    writeScaledStereo(samples, count, voiceVolPct_);
     if (takeOwnership) {
         std::free(samples);
     }

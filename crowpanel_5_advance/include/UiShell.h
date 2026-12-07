@@ -32,6 +32,8 @@ struct ShellCallbacks {
     void (*onAiGenRequested)()                                = nullptr;
     void (*onHearRumorRequested)()                            = nullptr;
     void (*onMuteToggled)()                                   = nullptr;
+    void (*onAdjustSfxVol)(int8_t deltaPct)                   = nullptr;
+    void (*onAdjustVoiceVol)(int8_t deltaPct)                 = nullptr;
     void (*onTestAudio)()                                     = nullptr;
     void (*onReloadFs)()                                      = nullptr;
 };
@@ -49,31 +51,32 @@ struct TopBarState {
 };
 
 struct DiagTelemetry {
-    uint32_t nodeId       = 0;
-    bool     fsMounted    = false;
-    uint32_t fsUsedKb     = 0;
-    uint32_t fsTotalKb    = 0;
-    bool     cfgLoaded    = false;
-    uint8_t  classCount   = 0;
-    uint8_t  cardCount    = 0;
-    uint8_t  monsterCount = 0;
-    uint8_t  curseCount   = 0;
-    bool     rtcPresent   = false;
-    bool     rtcLowBatt   = false;
-    bool     audioReady   = false;
-    uint8_t  volumePct    = 75;
-    bool     muted        = false;
-    uint32_t uptimeSec    = 0;
-    uint16_t seqNum       = 0;
-    bool     crcOk        = false;
-    uint16_t freeHeapKb   = 0;
-    uint16_t freePsramKb  = 0;
-    uint32_t tapCount     = 0;
-    char     netState[12] = "OFFLINE";
-    int8_t   netRssiDbm   = 0;
-    char     netIp[20]    = "0.0.0.0";
-    uint32_t netTxFrames  = 0;
-    uint32_t netRxFrames  = 0;
+    uint32_t nodeId         = 0;
+    bool     fsMounted      = false;
+    uint32_t fsUsedKb       = 0;
+    uint32_t fsTotalKb      = 0;
+    bool     cfgLoaded      = false;
+    uint8_t  classCount     = 0;
+    uint8_t  cardCount      = 0;
+    uint8_t  monsterCount   = 0;
+    uint8_t  curseCount     = 0;
+    bool     rtcPresent     = false;
+    bool     rtcLowBatt     = false;
+    bool     audioReady     = false;
+    uint8_t  volumePct      = 75;
+    uint8_t  voiceVolumePct = 85;
+    bool     muted          = false;
+    uint32_t uptimeSec      = 0;
+    uint16_t seqNum         = 0;
+    bool     crcOk          = false;
+    uint16_t freeHeapKb     = 0;
+    uint16_t freePsramKb    = 0;
+    uint32_t tapCount       = 0;
+    char     netState[12]   = "OFFLINE";
+    int8_t   netRssiDbm     = 0;
+    char     netIp[20]      = "0.0.0.0";
+    uint32_t netTxFrames    = 0;
+    uint32_t netRxFrames    = 0;
 };
 
 class UiShell {
@@ -101,7 +104,6 @@ public:
                               const char* badge,
                               const char* inspectText);
 
-    // Updates the Desk Master War-Room Spire Cross-Section and live Chronicle Ticker.
     void updateMasterWarRoom(const char* spireText,
                              const char* chronicleText,
                              uint8_t onlineCount,
@@ -174,6 +176,10 @@ private:
     static void onMuteBtnEvent(lv_event_t* e);
     static void onDiagOpenEvent(lv_event_t* e);
     static void onDiagCloseEvent(lv_event_t* e);
+    static void onDiagSfxMinusEvent(lv_event_t* e);
+    static void onDiagSfxPlusEvent(lv_event_t* e);
+    static void onDiagVoxMinusEvent(lv_event_t* e);
+    static void onDiagVoxPlusEvent(lv_event_t* e);
     static void onDiagAudioEvent(lv_event_t* e);
     static void onDiagReloadEvent(lv_event_t* e);
     static void onCardPlayEvent(lv_event_t* e);

@@ -31,12 +31,16 @@ public:
     void setVolume(uint8_t volumePct);
     uint8_t volume() const;
 
+    void setVoiceVolume(uint8_t volumePct);
+    uint8_t voiceVolume() const;
+
     void setMuted(bool muted);
     bool isMuted() const;
 
     bool playTone(uint16_t freqHz, uint32_t durationMs);
     bool playTestChime();
     bool playSplashFanfare();
+    bool playDungeonDitty();
     bool playWoodKnock();
     bool playTromboneFail();
     bool playWav(const char* path);
@@ -64,8 +68,9 @@ private:
 
     static void taskEntry(void* arg);
     void runTaskLoop();
+    void drainAndFreeQueue();
     void updateSampleRate(uint32_t rateHz);
-    void writeScaledStereo(const int16_t* monoSamples, size_t count);
+    void writeScaledStereo(const int16_t* monoSamples, size_t count, uint8_t gainPct);
     void flushSilence(uint32_t durationMs);
     void renderTone(uint16_t freqHz, uint32_t durationMs);
     void renderChime();
@@ -80,6 +85,7 @@ private:
 
     uint32_t          currentRate_  = 24000;
     volatile uint8_t  volumePct_    = 75;
+    volatile uint8_t  voiceVolPct_  = 85;
     volatile bool     muted_        = false;
     volatile bool     playing_      = false;
     volatile bool     stopFlag_     = false;

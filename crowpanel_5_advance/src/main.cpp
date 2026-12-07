@@ -140,6 +140,12 @@ bool isSafeForFlashWrite() {
     return true;
 }
 
+void playVoiceErrorWomp() {
+    if (!g_audioReady) return;
+    g_audio.stop();
+    g_audio.playTromboneFail();
+}
+
 void onSplashCycled() {
     ++g_tapCount;
     if (g_audioReady) g_audio.playWoodKnock();
@@ -227,6 +233,9 @@ void onVoiceDone(bool ok, const char* statusMsg, void*) {
         g_ui.setInspectorText(ok ? "VOICE PLAYING" : "VOICE ERROR",
                               (statusMsg != nullptr) ? statusMsg : "");
     }
+    if (!ok) {
+        playVoiceErrorWomp();
+    }
 }
 
 void onAiPackReady(const sunkpint::DailyDirectorPack& pack, bool ok, const char* statusMsg, void*) {
@@ -254,7 +263,9 @@ void onAiPackReady(const sunkpint::DailyDirectorPack& pack, bool ok, const char*
         g_ui.setInspectorText("AI DIRECTOR READY", body);
     }
     if (pack.tavernRumor[0] != '\0' && (g_voice.hasApiKey() || g_voice.hasCachedSlot("rumor"))) {
-        g_voice.speak(pack.tavernRumor, "Gruff fantasy tavern barkeep", "rumor");
+        if (!g_voice.speak(pack.tavernRumor, "Gruff fantasy tavern barkeep", "rumor")) {
+            playVoiceErrorWomp();
+        }
     } else if (g_audioReady) {
         g_audio.playTestChime();
     }
@@ -417,6 +428,7 @@ void applyConfigBrightness() {
 void applyConfigAudio() {
     if (!g_audioReady) return;
     g_audio.setVolume(g_config.data().volume);
+    g_audio.setVoiceVolume(g_config.data().voiceVolume);
     g_audio.setMuted(g_config.data().muted);
 }
 
@@ -498,13 +510,15 @@ void serviceDeferredConfigSave(uint32_t now) {
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     if (cls != nullptr) g_config.setStarterClass(cls->id);
     if (g_audioReady) {
-        g_config.mutableData().muted  = g_audio.isMuted();
-        g_config.mutableData().volume = g_audio.volume();
+        g_config.mutableData().muted       = g_audio.isMuted();
+        g_config.mutableData().volume      = g_audio.volume();
+        g_config.mutableData().voiceVolume = g_audio.voiceVolume();
     }
     if (g_config.save(g_storage)) {
-        Serial.printf("[CFG] Persisted /config.ini (class=%s, vol=%u%%, mute=%s)\n",
+        Serial.printf("[CFG] Persisted /config.ini (class=%s, sfx=%u%%, vox=%u%%, mute=%s)\n",
                       g_config.data().starterClass,
                       static_cast<unsigned>(g_config.data().volume),
+                      static_cast<unsigned>(g_config.data().voiceVolume),
                       g_config.data().muted ? "yes" : "no");
     }
 }
@@ -886,9 +900,10 @@ void refreshDiagnosticsPanel() {
     g_diag.classCount = g_gameData.classCount(); g_diag.cardCount = g_gameData.cardCount();
     g_diag.monsterCount = g_gameData.monsterCount(); g_diag.curseCount = g_gameData.curseCount();
     g_diag.rtcPresent = g_rtc.isPresent(); g_diag.audioReady = g_audioReady;
-    g_diag.volumePct = g_audioReady ? g_audio.volume() : g_config.data().volume;
-    g_diag.muted = g_audioReady ? g_audio.isMuted() : g_config.data().muted;
-    g_diag.tapCount = g_tapCount;
+    g_diag.volumePct      = g_audioReady ? g_audio.volume() : g_config.data().volume;
+    g_diag.voiceVolumePct = g_audioReady ? g_audio.voiceVolume() : g_config.data().voiceVolume;
+    g_diag.muted          = g_audioReady ? g_audio.isMuted() : g_config.data().muted;
+    g_diag.tapCount       = g_tapCount;
 
     const sunkpint::NetStatus& ns = g_net.status();
     std::snprintf(g_diag.netState, sizeof(g_diag.netState), "%s", sunkpint::NetBridge::stateName(ns.state));
@@ -1397,7 +1412,13 @@ void onShellDungeonAction() {
 void onShellModeChanged(sunkpint::ShellMode newMode) {
     ++g_tapCount;
     applyShellModeHooks(newMode);
-    if (g_audioReady) g_audio.playTone(newMode == sunkpint::ShellMode::kDungeon ? 440 : 587, 55);
+    if (g_audioReady) {
+        if (newMode == sunkpint::ShellMode::kDungeon) {
+            g_audio.playDungeonDitty();
+        } else {
+            g_audio.playTone(587, 55);
+        }
+    }
     refreshDiagnosticsPanel();
 }
 
@@ -1440,7 +1461,7 @@ void onShellHearRumorRequested() {
         if (g_audioReady && !cached) g_audio.playTone(600, 40);
     } else {
         g_ui.setInspectorText("VOICE OFFLINE", g_voice.lastStatus());
-        if (g_audioReady) g_audio.playTone(220, 60);
+        playVoiceErrorWomp();
     }
     refreshDiagnosticsPanel();
 }
@@ -1491,6 +1512,35 @@ void onShellMuteToggled() {
     if (!nextMuted) g_audio.playTone(660, 45);
     scheduleConfigSave();
     refreshTopBar(); refreshDiagnosticsPanel();
+}
+
+uint8_t clampVolDelta(uint8_t current, int8_t deltaPct) {
+    const int32_t next = static_cast<int32_t>(current) + static_cast<int32_t>(deltaPct);
+    if (next < 0) return 0U;
+    if (next > 100) return 100U;
+    return static_cast<uint8_t>(next);
+}
+
+void onShellAdjustSfxVol(int8_t deltaPct) {
+    ++g_tapCount;
+    if (!g_audioReady) return;
+    const uint8_t next = clampVolDelta(g_audio.volume(), deltaPct);
+    g_audio.setVolume(next);
+    g_config.mutableData().volume = next;
+    scheduleConfigSave();
+    g_audio.playTone(660, 40);
+    refreshDiagnosticsPanel();
+}
+
+void onShellAdjustVoiceVol(int8_t deltaPct) {
+    ++g_tapCount;
+    if (!g_audioReady) return;
+    const uint8_t next = clampVolDelta(g_audio.voiceVolume(), deltaPct);
+    g_audio.setVoiceVolume(next);
+    g_config.mutableData().voiceVolume = next;
+    scheduleConfigSave();
+    g_audio.playTone(440, 40);
+    refreshDiagnosticsPanel();
 }
 
 void onShellTestAudio() { ++g_tapCount; if (g_audioReady) g_audio.playTestChime(); }
@@ -1675,6 +1725,7 @@ void handleVoiceCli(const char* subCmd) {
             Serial.printf("[VOICE] Voicing boss taunt: \"%s\"\n", p.bossTaunt);
         } else {
             Serial.printf("[VOICE] Could not start: %s\n", g_voice.lastStatus());
+            playVoiceErrorWomp();
         }
         return;
     }
@@ -1695,9 +1746,10 @@ void handleVoiceCli(const char* subCmd) {
     }
 
     if (*subCmd == '\0' || (startsWithIgnoreCase(subCmd, "STATUS") && subCmd[6] == '\0')) {
-        Serial.printf("[VOICE] State=%s | Key=%s | Cache=[rumor:%c taunt:%c say:%c] | Status=%s\n",
+        Serial.printf("[VOICE] State=%s | Key=%s | VoxVol=%u%% | Cache=[rumor:%c taunt:%c say:%c] | Status=%s\n",
                       sunkpint::VoiceEngine::stateName(g_voice.state()),
                       g_voice.hasApiKey() ? "SET" : "UNSET",
+                      static_cast<unsigned>(g_audioReady ? g_audio.voiceVolume() : g_config.data().voiceVolume),
                       g_voice.hasCachedSlot("rumor") ? 'Y' : 'N',
                       g_voice.hasCachedSlot("taunt") ? 'Y' : 'N',
                       g_voice.hasCachedSlot("say") ? 'Y' : 'N',
@@ -1747,12 +1799,32 @@ void handleSerialCommand(char* line) {
                 Serial.printf("[VOICE] Speaking: \"%s\"\n", text);
             } else {
                 Serial.printf("[VOICE] Could not start: %s\n", g_voice.lastStatus());
+                playVoiceErrorWomp();
             }
         }
         return;
     }
     if (startsWithIgnoreCase(line, "VOICE") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
         handleVoiceCli(skipSpaces(line + 5));
+        return;
+    }
+    if (startsWithIgnoreCase(line, "VOXVOL") && (line[6] == '\0' || std::isspace(static_cast<unsigned char>(line[6])))) {
+        const char* arg = skipSpaces(line + 6);
+        if (*arg != '\0' && g_audioReady) {
+            const unsigned long v = std::strtoul(arg, nullptr, 10);
+            const uint8_t clamped = (v > 100UL) ? 100U : static_cast<uint8_t>(v);
+            g_audio.setVoiceVolume(clamped);
+            g_config.mutableData().voiceVolume = clamped;
+            scheduleConfigSave();
+            g_audio.playTone(440, 45);
+            refreshDiagnosticsPanel();
+            Serial.printf("[AUDIO] Voice volume set to %u%% (queued for /config.ini)\n", static_cast<unsigned>(clamped));
+        } else {
+            Serial.printf("[AUDIO] SFX=%u%% Voice=%u%% Mute=%s\n",
+                          static_cast<unsigned>(g_audio.volume()),
+                          static_cast<unsigned>(g_audio.voiceVolume()),
+                          g_audio.isMuted() ? "ON" : "OFF");
+        }
         return;
     }
     if (startsWithIgnoreCase(line, "VOL") && (line[3] == '\0' || std::isspace(static_cast<unsigned char>(line[3])))) {
@@ -1765,10 +1837,11 @@ void handleSerialCommand(char* line) {
             scheduleConfigSave();
             g_audio.playTone(660, 45);
             refreshDiagnosticsPanel();
-            Serial.printf("[AUDIO] Volume set to %u%% (queued for /config.ini)\n", static_cast<unsigned>(clamped));
+            Serial.printf("[AUDIO] SFX volume set to %u%% (queued for /config.ini)\n", static_cast<unsigned>(clamped));
         } else {
-            Serial.printf("[AUDIO] Volume=%u%% Mute=%s\n",
+            Serial.printf("[AUDIO] SFX=%u%% Voice=%u%% Mute=%s\n",
                           static_cast<unsigned>(g_audio.volume()),
+                          static_cast<unsigned>(g_audio.voiceVolume()),
                           g_audio.isMuted() ? "ON" : "OFF");
         }
         return;
@@ -1982,7 +2055,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] SPLASH | AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | AIKEY | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -2043,6 +2116,8 @@ void setup() {
         cb.onAiGenRequested     = onShellAiGenRequested;
         cb.onHearRumorRequested = onShellHearRumorRequested;
         cb.onMuteToggled        = onShellMuteToggled;
+        cb.onAdjustSfxVol       = onShellAdjustSfxVol;
+        cb.onAdjustVoiceVol     = onShellAdjustVoiceVol;
         cb.onTestAudio          = onShellTestAudio;
         cb.onReloadFs           = onShellReloadFs;
         g_ui.init(cb);
