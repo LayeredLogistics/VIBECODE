@@ -30,6 +30,15 @@ struct PsramJsonAllocator : ArduinoJson::Allocator {
     }
 };
 
+uint32_t mixSeed(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352DUL;
+    x ^= x >> 15;
+    x *= 0x846CA68BUL;
+    x ^= x >> 16;
+    return (x != 0U) ? x : 0x5A17BEEFUL;
+}
+
 }  // namespace
 
 MasterEngine::MasterEngine() {
@@ -37,9 +46,19 @@ MasterEngine::MasterEngine() {
 }
 
 void MasterEngine::reset() {
-    worldTick_      = 0;
-    chronicleCount_ = 0;
-    chronicleHead_  = 0;
+    worldTick_            = 0;
+    chronicleCount_       = 0;
+    chronicleHead_        = 0;
+    daily_                = MeshProto::DailySeedPayload{};
+    daily_.dayStamp       = 0;
+    daily_.dailyWorldSeed = 0x5A17BEEFUL;
+    daily_.totalFloors    = 3;
+    daily_.roomsPerFloor  = 5;
+    daily_.tavernInterval = 2;
+    daily_.rolloverHour   = kDefaultRolloverHour;
+    daily_.rolloverMinute = kDefaultRolloverMinute;
+    daily_.flags          = 0;
+
     for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) {
         seats_[i]        = MasterSeatState{};
         seats_[i].seatId = static_cast<uint8_t>(i + 1U);
@@ -69,7 +88,22 @@ bool MasterEngine::loadWorldState(StorageManager& storage) {
         return false;
     }
 
-    worldTick_ = doc["tick"] | 0UL;
+    worldTick_            = doc["tick"] | 0UL;
+    daily_.dayStamp       = doc["day"] | 0UL;
+    daily_.dailyWorldSeed = doc["seed"] | 0x5A17BEEFUL;
+    daily_.totalFloors    = doc["flrs"] | 3;
+    daily_.roomsPerFloor  = doc["rms"] | 5;
+    daily_.tavernInterval = doc["tav"] | 2;
+    daily_.rolloverHour   = doc["rhr"] | kDefaultRolloverHour;
+    daily_.rolloverMinute = doc["rmin"] | kDefaultRolloverMinute;
+    daily_.flags          = doc["dflg"] | 0;
+
+    if (daily_.totalFloors < 3U) daily_.totalFloors = 3U;
+    if (daily_.roomsPerFloor < 5U) daily_.roomsPerFloor = 5U;
+    if (daily_.tavernInterval < 1U || daily_.tavernInterval > 5U) daily_.tavernInterval = 2U;
+    if (daily_.rolloverHour > 23U) daily_.rolloverHour = kDefaultRolloverHour;
+    if (daily_.rolloverMinute > 59U) daily_.rolloverMinute = kDefaultRolloverMinute;
+
     for (JsonObjectConst o : doc["seats"].as<JsonArrayConst>()) {
         const uint8_t seatId = o["s"] | 0;
         if (seatId < 1U || seatId > kMaxPlayerSeats) continue;
@@ -89,9 +123,13 @@ bool MasterEngine::loadWorldState(StorageManager& storage) {
         std::snprintf(st.heroName, sizeof(st.heroName), "%s", o["n"] | "Hero");
     }
 
-    addChronicle("Loaded world_state.json (tick %lu).", static_cast<unsigned long>(worldTick_));
-    Serial.printf("[MASTER] Loaded /saves/world_state.json (tick=%lu)\n",
-                  static_cast<unsigned long>(worldTick_));
+    addChronicle("Loaded world_state (Seed 0x%08lX, %u Flrs).",
+                 static_cast<unsigned long>(daily_.dailyWorldSeed),
+                 static_cast<unsigned>(daily_.totalFloors));
+    Serial.printf("[MASTER] Loaded /saves/world_state.json (tick=%lu, day=%lu, seed=0x%08lX)\n",
+                  static_cast<unsigned long>(worldTick_),
+                  static_cast<unsigned long>(daily_.dayStamp),
+                  static_cast<unsigned long>(daily_.dailyWorldSeed));
     return true;
 }
 
@@ -100,8 +138,16 @@ bool MasterEngine::saveWorldState(StorageManager& storage) const {
 
     PsramJsonAllocator alloc;
     JsonDocument doc(&alloc);
-    doc["v"]    = 1;
+    doc["v"]    = 2;
     doc["tick"] = worldTick_;
+    doc["day"]  = daily_.dayStamp;
+    doc["seed"] = daily_.dailyWorldSeed;
+    doc["flrs"] = daily_.totalFloors;
+    doc["rms"]  = daily_.roomsPerFloor;
+    doc["tav"]  = daily_.tavernInterval;
+    doc["rhr"]  = daily_.rolloverHour;
+    doc["rmin"] = daily_.rolloverMinute;
+    doc["dflg"] = daily_.flags;
 
     JsonArray arr = doc["seats"].to<JsonArray>();
     for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) {
@@ -132,8 +178,9 @@ bool MasterEngine::saveWorldState(StorageManager& storage) const {
     }
     std::free(buf);
     if (ok) {
-        Serial.printf("[MASTER] Saved world_state.json (%u bytes, tick=%lu)\n",
-                      static_cast<unsigned>(written), static_cast<unsigned long>(worldTick_));
+        Serial.printf("[MASTER] Saved world_state.json (%u bytes, seed=0x%08lX)\n",
+                      static_cast<unsigned>(written),
+                      static_cast<unsigned long>(daily_.dailyWorldSeed));
     }
     return ok;
 }
@@ -202,6 +249,51 @@ bool MasterEngine::pruneStaleSeats(uint32_t nowMs, uint32_t timeoutMs) {
     return changed;
 }
 
+bool MasterEngine::checkDailyRollover(uint32_t dayStamp, uint8_t hour, uint8_t minute, uint32_t entropy) {
+    if (dayStamp == 0U) return false;
+
+    const bool neverRolled = (daily_.dayStamp == 0U);
+    const bool pastTime    = (hour > daily_.rolloverHour) ||
+                             (hour == daily_.rolloverHour && minute >= daily_.rolloverMinute);
+
+    if (neverRolled || (dayStamp > daily_.dayStamp && pastTime)) {
+        forceDailyRollover(dayStamp, entropy);
+        return true;
+    }
+    return false;
+}
+
+void MasterEngine::forceDailyRollover(uint32_t dayStamp, uint32_t entropy) {
+    daily_.dayStamp       = (dayStamp != 0U) ? dayStamp : (daily_.dayStamp + 1UL);
+    daily_.dailyWorldSeed = mixSeed(daily_.dayStamp ^ entropy ^ (daily_.dailyWorldSeed * 2654435761UL));
+    deriveDailyRules(daily_.dailyWorldSeed);
+
+    addChronicle("Daily Rollover! Seed 0x%08lX (%u Flrs, Tav/%u)",
+                 static_cast<unsigned long>(daily_.dailyWorldSeed),
+                 static_cast<unsigned>(daily_.totalFloors),
+                 static_cast<unsigned>(daily_.tavernInterval));
+    Serial.printf("[MASTER] Daily Rollover: day=%lu seed=0x%08lX floors=%u rooms=%u tavEvery=%u @ %02u:%02u\n",
+                  static_cast<unsigned long>(daily_.dayStamp),
+                  static_cast<unsigned long>(daily_.dailyWorldSeed),
+                  static_cast<unsigned>(daily_.totalFloors),
+                  static_cast<unsigned>(daily_.roomsPerFloor),
+                  static_cast<unsigned>(daily_.tavernInterval),
+                  static_cast<unsigned>(daily_.rolloverHour),
+                  static_cast<unsigned>(daily_.rolloverMinute));
+}
+
+void MasterEngine::setRolloverTime(uint8_t hour, uint8_t minute) {
+    daily_.rolloverHour   = (hour <= 23U) ? hour : kDefaultRolloverHour;
+    daily_.rolloverMinute = (minute <= 59U) ? minute : kDefaultRolloverMinute;
+}
+
+void MasterEngine::deriveDailyRules(uint32_t seed) {
+    const uint32_t m      = mixSeed(seed ^ 0xA55A1234UL);
+    daily_.totalFloors    = static_cast<uint8_t>(3U + (m % 4U));         // 3..6 floors (min 3)
+    daily_.roomsPerFloor  = 5U;                                          // 4 standard + 1 Boss Room
+    daily_.tavernInterval = static_cast<uint8_t>(1U + ((m >> 8) % 5U));  // Break Tavern every 1..5 floors
+}
+
 MeshProto::WorldStatePayload MasterEngine::buildWorldStatePayload() {
     ++worldTick_;
     MeshProto::WorldStatePayload ws{};
@@ -212,6 +304,14 @@ MeshProto::WorldStatePayload MasterEngine::buildWorldStatePayload() {
     ws.weatherCode = 0;
     ws.alertFlags  = 0;
     return ws;
+}
+
+MeshProto::DailySeedPayload MasterEngine::buildDailySeedPayload() const {
+    return daily_;
+}
+
+const MeshProto::DailySeedPayload& MasterEngine::dailySeed() const {
+    return daily_;
 }
 
 void MasterEngine::addChronicle(const char* fmt, ...) {
@@ -253,9 +353,15 @@ void MasterEngine::formatSpireOverview(char* buf, size_t bufSize) const {
     if (buf == nullptr || bufSize == 0U) return;
     size_t pos = 0;
     int w = std::snprintf(buf, bufSize,
-                          "SPIRE CROSS-SECTION  |  ONLINE: %u/8  |  PARTY GOLD: %luG\n",
+                          "SPIRE  |  ONLINE: %u/8  |  GOLD: %luG\n"
+                          "DAILY: 0x%08lX | %u FLRS | TAV/%u | ROLL %02u:%02u\n",
                           static_cast<unsigned>(onlineCount()),
-                          static_cast<unsigned long>(totalPartyGold()));
+                          static_cast<unsigned long>(totalPartyGold()),
+                          static_cast<unsigned long>(daily_.dailyWorldSeed),
+                          static_cast<unsigned>(daily_.totalFloors),
+                          static_cast<unsigned>(daily_.tavernInterval),
+                          static_cast<unsigned>(daily_.rolloverHour),
+                          static_cast<unsigned>(daily_.rolloverMinute));
     if (w > 0 && static_cast<size_t>(w) < bufSize) pos = static_cast<size_t>(w);
 
     uint8_t shown = 0;

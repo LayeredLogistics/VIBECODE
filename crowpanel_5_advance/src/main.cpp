@@ -67,6 +67,12 @@ bool     g_heroSavePending     = false;
 uint32_t g_heroSaveRequestMs   = 0;
 bool     g_worldSavePending    = false;
 uint32_t g_worldSaveRequestMs  = 0;
+bool     g_dailySeedPublished  = false;
+
+MeshProto::DailySeedPayload g_dailySeed{
+    0UL, 0x5A17BEEFUL, sunkpint::kMinDailyFloors, sunkpint::kRoomsPerFloor, 2U,
+    sunkpint::kDefaultRolloverHour, sunkpint::kDefaultRolloverMinute, 0U
+};
 
 sunkpint::StorageManager  g_storage;
 sunkpint::AppConfig       g_config;
@@ -115,6 +121,7 @@ void scheduleConfigSave();
 void scheduleHeroSave();
 void scheduleWorldSave();
 void triggerHeroKnockout();
+void applyShellModeHooks(sunkpint::ShellMode mode);
 
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
@@ -137,6 +144,44 @@ uint32_t currentQuotaDayStamp() {
         }
     }
     return 1UL + (millis() / kMsPerDay);
+}
+
+void publishMasterDailySeed() {
+    if (!g_config.isMaster()) return;
+    g_dailySeed = g_master.buildDailySeedPayload();
+    if (g_netReady && g_net.status().mqttConnected) {
+        if (g_net.publishPayload(MeshProto::MsgType::DAILY_SEED, 0xFFFFFFFF, g_seqNum++,
+                                 g_dailySeed, "daily", /*retained=*/true)) {
+            g_dailySeedPublished = true;
+            Serial.printf("[MASTER] Published retained DAILY_SEED (day=%lu, seed=0x%08lX)\n",
+                          static_cast<unsigned long>(g_dailySeed.dayStamp),
+                          static_cast<unsigned long>(g_dailySeed.dailyWorldSeed));
+        }
+    }
+}
+
+void serviceMasterDailyRollover() {
+    if (!g_config.isMaster()) return;
+
+    uint32_t dayStamp = currentQuotaDayStamp();
+    uint8_t  hour     = sunkpint::kDefaultRolloverHour;
+    uint8_t  minute   = sunkpint::kDefaultRolloverMinute;
+    if (g_rtc.isPresent()) {
+        sunkpint::RtcDateTime dt{};
+        if (g_rtc.read(dt) && !dt.voltageLow) {
+            hour   = dt.hour;
+            minute = dt.minute;
+        }
+    }
+
+    if (g_master.checkDailyRollover(dayStamp, hour, minute, makeSeed())) {
+        g_dailySeedPublished = false;
+        publishMasterDailySeed();
+        refreshMasterWarRoomUi();
+        scheduleWorldSave();
+    } else if (!g_dailySeedPublished && g_netReady && g_net.status().mqttConnected) {
+        publishMasterDailySeed();
+    }
 }
 
 void syncDailyApiQuota() {
@@ -379,8 +424,31 @@ void onNetFrameRx(const MeshProto::Frame& frame, void*) {
             refreshMasterWarRoomUi();
         }
     } else {
-        if (msgType == MeshProto::MsgType::PLAYER_STATUS &&
-            frame.header.payloadLen >= sizeof(MeshProto::PlayerStatusPayload)) {
+        if (msgType == MeshProto::MsgType::DAILY_SEED &&
+            frame.header.payloadLen >= sizeof(MeshProto::DailySeedPayload)) {
+            MeshProto::DailySeedPayload ds{};
+            std::memcpy(&ds, frame.payload, sizeof(MeshProto::DailySeedPayload));
+            if (ds.totalFloors < sunkpint::kMinDailyFloors) ds.totalFloors = sunkpint::kMinDailyFloors;
+            if (ds.roomsPerFloor < sunkpint::kRoomsPerFloor) ds.roomsPerFloor = sunkpint::kRoomsPerFloor;
+            if (ds.tavernInterval < 1U || ds.tavernInterval > 5U) ds.tavernInterval = 2U;
+
+            const bool changed = (ds.dailyWorldSeed != g_dailySeed.dailyWorldSeed) ||
+                                 (ds.dayStamp != g_dailySeed.dayStamp);
+            g_dailySeed = ds;
+            if (changed) {
+                g_tavern.addGossip("Daily Cellar synced: %u Flrs, Tav/%u!",
+                                   static_cast<unsigned>(ds.totalFloors),
+                                   static_cast<unsigned>(ds.tavernInterval));
+                refreshTavernDockUi();
+                refreshDungeonHud();
+                Serial.printf("[DAILY] Synced Master seed=0x%08lX (day=%lu, flrs=%u, tav/%u)\n",
+                              static_cast<unsigned long>(ds.dailyWorldSeed),
+                              static_cast<unsigned long>(ds.dayStamp),
+                              static_cast<unsigned>(ds.totalFloors),
+                              static_cast<unsigned>(ds.tavernInterval));
+            }
+        } else if (msgType == MeshProto::MsgType::PLAYER_STATUS &&
+                   frame.header.payloadLen >= sizeof(MeshProto::PlayerStatusPayload)) {
             MeshProto::PlayerStatusPayload ps{};
             std::memcpy(&ps, frame.payload, sizeof(MeshProto::PlayerStatusPayload));
             if (g_coop.updatePeer(ps, g_config.data().seatId, now) &&
@@ -410,6 +478,7 @@ void onNetPortalSaved(void*) {
     g_ui.setMasterMode(g_config.isMaster());
     if (g_config.isMaster()) {
         g_master.loadWorldState(g_storage);
+        g_dailySeedPublished = false;
         refreshMasterWarRoomUi();
     }
     refreshTopBar();
@@ -610,15 +679,22 @@ void rebuildDungeonHand() {
 
 void refreshDungeonHud() {
     if (!g_displayReady) return;
+    const bool isBoss = sunkpint::ExplorationEngine::isBossRoom(g_room.roomNum);
     char badge[56];
     if (g_combatState.block > 0U) {
-        std::snprintf(badge, sizeof(badge), "F%u-R%u | TORCH %u/%u | BLK %u",
-                      static_cast<unsigned>(g_room.floorNum), static_cast<unsigned>(g_room.roomNum),
+        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s | TORCH %u/%u | BLK %u",
+                      static_cast<unsigned>(g_room.floorNum),
+                      static_cast<unsigned>(g_dailySeed.totalFloors),
+                      static_cast<unsigned>(g_room.roomNum),
+                      isBoss ? " BOSS" : "",
                       static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
                       static_cast<unsigned>(g_combatState.block));
     } else {
-        std::snprintf(badge, sizeof(badge), "CELLAR F%u-R%u | TORCH %u/%u (R%u)",
-                      static_cast<unsigned>(g_room.floorNum), static_cast<unsigned>(g_room.roomNum),
+        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s | TORCH %u/%u (R%u)",
+                      static_cast<unsigned>(g_room.floorNum),
+                      static_cast<unsigned>(g_dailySeed.totalFloors),
+                      static_cast<unsigned>(g_room.roomNum),
+                      isBoss ? " BOSS" : "",
                       static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
                       static_cast<unsigned>(g_room.torchRadius));
     }
@@ -715,10 +791,13 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
     }
     g_torchRadius = radiusFromTorchFuel(g_torchFuel);
 
+    const uint32_t roomSeed = sunkpint::ExplorationEngine::computeRoomSeed(
+        g_dailySeed.dailyWorldSeed, g_floorNum, g_roomNum
+    );
     sunkpint::ExplorationEngine::generateRoom(
         g_room, g_floorNum, g_roomNum, g_torchRadius,
         (cls != nullptr) ? cls->name : "Keg-Knight",
-        curHp, maxHp, g_gameData, makeSeed()
+        curHp, maxHp, g_gameData, roomSeed
     );
     if (g_room.entityCount > 0U) g_room.entities[0].dunceCap = g_shame.state().dunceCap;
     g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
@@ -855,22 +934,49 @@ void triggerRandomEncounter() {
 }
 
 void breachToNextRoom(bool allowEncounter) {
-    bool pardoned = false;
-    if (g_roomNum >= 4U) {
-        ++g_floorNum; g_roomNum = 1U;
+    bool pardoned          = false;
+    bool hitBreakTavern    = false;
+    const uint8_t maxRooms = (g_dailySeed.roomsPerFloor >= sunkpint::kRoomsPerFloor)
+                                 ? g_dailySeed.roomsPerFloor
+                                 : sunkpint::kRoomsPerFloor;
+
+    if (g_roomNum >= maxRooms) {
+        const uint8_t clearedFloor = g_floorNum;
+        ++g_floorNum;
+        g_roomNum = 1U;
         pardoned = g_shame.pardonOnFloorClear();
-        if (pardoned) g_tavern.addGossip("Cleared Floor %u! Dunce Cap pardoned.", static_cast<unsigned>(g_floorNum - 1U));
+        if (pardoned) {
+            g_tavern.addGossip("Cleared Floor %u! Dunce Cap pardoned.", static_cast<unsigned>(clearedFloor));
+        }
+        hitBreakTavern = sunkpint::ExplorationEngine::isBreakTavernAfterFloor(
+            clearedFloor, g_dailySeed.tavernInterval
+        );
     } else {
         ++g_roomNum;
     }
+
     if (g_torchFuel > 1U) --g_torchFuel;
     g_tavern.recordBountyProgress(sunkpint::BountyKind::kBreachRoom, 1U);
-    g_tavern.addGossip("Breached into Cellar F%u-R%u.", static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
+    g_tavern.addGossip("Breached into Cellar F%u-R%u.",
+                       static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
     refreshTavernDockUi();
 
     setDungeonAp(maxApForActiveClass());
     buildProceduralRoom(false);
     scheduleHeroSave();
+
+    if (hitBreakTavern) {
+        g_tavern.addGossip("Waystation Tavern reached before Floor %u!", static_cast<unsigned>(g_floorNum));
+        g_ui.setMode(sunkpint::ShellMode::kTavern);
+        applyShellModeHooks(sunkpint::ShellMode::kTavern);
+        refreshTavernDockUi();
+        char msg[112];
+        std::snprintf(msg, sizeof(msg), "Dungeon Waystation Tavern!\nRest, shop & bank before Floor %u.",
+                      static_cast<unsigned>(g_floorNum));
+        g_ui.setInspectorText("WAYSTATION TAVERN", msg);
+        if (g_audioReady) g_audio.playTestChime();
+        return;
+    }
 
     char msg[96];
     std::snprintf(msg, sizeof(msg), "Entered Floor %u, Room %u.%s",
@@ -925,7 +1031,7 @@ bool restoreHeroFromSave() {
                        static_cast<unsigned>(snap->floorNum), static_cast<unsigned>(snap->roomNum));
 
     g_floorNum   = (snap->floorNum >= 1U) ? snap->floorNum : 1U;
-    g_roomNum    = (snap->roomNum >= 1U && snap->roomNum <= 4U) ? snap->roomNum : 1U;
+    g_roomNum    = (snap->roomNum >= 1U && snap->roomNum <= sunkpint::kRoomsPerFloor) ? snap->roomNum : 1U;
     g_torchFuel  = (snap->torchFuel >= 1U) ? snap->torchFuel : 6U;
     g_heroWakeHp = snap->heroWakeHp;
     const uint16_t savedHp = snap->heroHp;
@@ -1000,6 +1106,8 @@ void reloadAllFromFs(bool forceReseed) {
     g_ui.setMasterMode(g_config.isMaster());
     if (g_config.isMaster()) {
         g_master.loadWorldState(g_storage);
+        g_dailySeed          = g_master.buildDailySeedPayload();
+        g_dailySeedPublished = false;
         refreshMasterWarRoomUi();
     }
     if (g_netReady) g_net.reconnect();
@@ -1094,7 +1202,7 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
     if (!g_roomClearedRewarded && sunkpint::CombatEngine::isRoomCleared(g_room)) {
         g_roomClearedRewarded = true;
         g_vault.addCarriedGold(20U);
-        grantProceduralDrop(g_roomNum >= 4U);
+        grantProceduralDrop(sunkpint::ExplorationEngine::isBossRoom(g_roomNum));
         g_tavern.addGossip("Cleared F%u-R%u (+20G + loot)!",
                            static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
         refreshTavernDockUi();
@@ -1618,6 +1726,7 @@ void updateHeartbeatAndTelemetry() {
     }
 
     if (g_config.isMaster()) {
+        serviceMasterDailyRollover();
         if (g_master.pruneStaleSeats(millis())) {
             scheduleWorldSave();
         }
@@ -1821,6 +1930,53 @@ void handleVoiceCli(const char* subCmd) {
     Serial.println("[VOICE] Usage: SAY <text> | VOICE RUMOR | VOICE TAUNT | VOICE CLEAR | VOICE NAME <voice> | VOICE STATUS");
 }
 
+void handleDailyCli(const char* subCmd) {
+    if (*subCmd == '\0') {
+        Serial.printf("[DAILY] Day=%lu | Seed=0x%08lX | Floors=%u | Rooms/Flr=%u | BreakTavern=/%u | Rollover=%02u:%02u\n",
+                      static_cast<unsigned long>(g_dailySeed.dayStamp),
+                      static_cast<unsigned long>(g_dailySeed.dailyWorldSeed),
+                      static_cast<unsigned>(g_dailySeed.totalFloors),
+                      static_cast<unsigned>(g_dailySeed.roomsPerFloor),
+                      static_cast<unsigned>(g_dailySeed.tavernInterval),
+                      static_cast<unsigned>(g_dailySeed.rolloverHour),
+                      static_cast<unsigned>(g_dailySeed.rolloverMinute));
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "ROLL") && subCmd[4] == '\0') {
+        if (!g_config.isMaster()) {
+            Serial.println("[DAILY] Only Desk Master (role=master) can force a daily rollover.");
+            return;
+        }
+        g_master.forceDailyRollover(currentQuotaDayStamp(), makeSeed());
+        g_dailySeedPublished = false;
+        publishMasterDailySeed();
+        refreshMasterWarRoomUi();
+        scheduleWorldSave();
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "TIME") && std::isspace(static_cast<unsigned char>(subCmd[4]))) {
+        if (!g_config.isMaster()) {
+            Serial.println("[DAILY] Only Desk Master (role=master) can set rollover time.");
+            return;
+        }
+        unsigned h = 0, m = 0;
+        if (std::sscanf(skipSpaces(subCmd + 4), "%u:%u", &h, &m) == 2 && h <= 23U && m <= 59U) {
+            g_master.setRolloverTime(static_cast<uint8_t>(h), static_cast<uint8_t>(m));
+            g_dailySeed = g_master.buildDailySeedPayload();
+            refreshMasterWarRoomUi();
+            scheduleWorldSave();
+            Serial.printf("[DAILY] Scheduled rollover time set to %02u:%02u\n", h, m);
+        } else {
+            Serial.println("[DAILY] Usage: DAILY TIME HH:MM (24-hour)");
+        }
+        return;
+    }
+
+    Serial.println("[DAILY] Usage: DAILY | DAILY ROLL | DAILY TIME HH:MM");
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
@@ -1834,6 +1990,10 @@ void handleSerialCommand(char* line) {
         if (g_net.status().portalActive) g_net.stopPortal();
         else g_net.startPortal();
         refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "DAILY") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
+        handleDailyCli(skipSpaces(line + 5));
         return;
     }
     if (startsWithIgnoreCase(line, "AIKEY") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
@@ -1992,6 +2152,8 @@ void handleSerialCommand(char* line) {
         g_ui.setMasterMode(g_config.isMaster());
         if (g_config.isMaster()) {
             g_master.loadWorldState(g_storage);
+            g_dailySeed          = g_master.buildDailySeedPayload();
+            g_dailySeedPublished = false;
             refreshMasterWarRoomUi();
         }
         refreshTopBar();
@@ -2013,7 +2175,7 @@ void handleSerialCommand(char* line) {
             MeshProto::PlayerStatusPayload ps{};
             ps.seatId    = static_cast<uint8_t>(s);
             ps.floorNum  = static_cast<uint8_t>(1U + (s % 3U));
-            ps.roomNum   = static_cast<uint8_t>(1U + (s % 4U));
+            ps.roomNum   = static_cast<uint8_t>(1U + (s % 5U));
             ps.strikes   = static_cast<uint8_t>(s % 4U);
             ps.maxHp     = 26;
             ps.hp        = static_cast<uint16_t>(14U + (s % 12U));
@@ -2146,7 +2308,7 @@ void handleSerialCommand(char* line) {
         }
         return;
     }
-    Serial.println("[CLI] SPLASH | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -2216,6 +2378,7 @@ void setup() {
         }
         if (g_config.isMaster()) {
             g_master.loadWorldState(g_storage);
+            g_dailySeed = g_master.buildDailySeedPayload();
             refreshMasterWarRoomUi();
         }
         refreshClockHud();

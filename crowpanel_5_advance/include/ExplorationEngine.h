@@ -10,6 +10,8 @@ class GameData;
 
 constexpr uint8_t kMaxPathSteps         = 16;
 constexpr uint8_t kEncounterChoiceCount = 3;
+constexpr uint8_t kRoomsPerFloor        = 5;  // 4 standard rooms + Room 5 Boss Room
+constexpr uint8_t kMinDailyFloors       = 3;
 
 struct GridCoord {
     uint8_t col = 0;
@@ -62,6 +64,10 @@ struct EncounterOutcome {
 class ExplorationEngine {
 public:
     static bool isWalkable(IsoTileType type);
+
+    static uint32_t computeRoomSeed(uint32_t dailyWorldSeed, uint8_t floorNum, uint8_t roomNum);
+    static bool     isBossRoom(uint8_t roomNum);
+    static bool     isBreakTavernAfterFloor(uint8_t clearedFloor, uint8_t tavernInterval);
 
     static bool findPath(const IsoRoomState& room,
                          uint8_t startCol,

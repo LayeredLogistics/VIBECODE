@@ -35,6 +35,7 @@ enum class MsgType : uint8_t {
     NODE_COMMAND    = 0x06,  // Reboot, radio preset change, screen sleep, etc.
     PLAYER_STATUS   = 0x07,  // Live player seat telemetry (floor, room, tile, HP, gold, strikes)
     MISCHIEF_CAST   = 0x08,  // Remote Mischief Card cast from Tavern into an active delve
+    DAILY_SEED      = 0x09,  // Retained Master daily world seed & dungeon layout rules
     ACK             = 0x7F   // Packet acknowledgment
 };
 
@@ -117,7 +118,7 @@ struct NodeCommandPayload {
 struct PlayerStatusPayload {
     uint8_t  seatId;         // 1..8
     uint8_t  floorNum;       // 0 = Tavern, 1+ = Cellar Floor
-    uint8_t  roomNum;        // 1..4
+    uint8_t  roomNum;        // 1..5 (4 standard rooms + Room 5 Boss Room)
     uint8_t  strikes;        // Walk-of-Shame strike count
     uint16_t hp;
     uint16_t maxHp;
@@ -135,6 +136,17 @@ struct MischiefCastPayload {
     uint8_t  targetCol;
     uint8_t  targetRow;
     char     senderName[NODE_NAME_LEN];
+};
+
+struct DailySeedPayload {
+    uint32_t dayStamp;       // RTC YYYYMMDD (or rolling day counter)
+    uint32_t dailyWorldSeed; // Shared deterministic dungeon seed
+    uint8_t  totalFloors;    // Minimum 3 floors (3..6)
+    uint8_t  roomsPerFloor;  // 5 (4 standard rooms + 1 Boss Room)
+    uint8_t  tavernInterval; // Break / Dungeon Tavern every 1..5 floors beaten
+    uint8_t  rolloverHour;   // Scheduled Master rollover hour (0..23)
+    uint8_t  rolloverMinute; // Scheduled Master rollover minute (0..59)
+    uint8_t  flags;          // Reserved for daily rule modifiers
 };
 
 struct AckPayload {
@@ -161,6 +173,7 @@ static_assert(sizeof(WorldStatePayload) <= MAX_PAYLOAD_SIZE, "WorldStatePayload 
 static_assert(sizeof(NodeCommandPayload) <= MAX_PAYLOAD_SIZE, "NodeCommandPayload exceeds MTU");
 static_assert(sizeof(PlayerStatusPayload) <= MAX_PAYLOAD_SIZE, "PlayerStatusPayload exceeds MTU");
 static_assert(sizeof(MischiefCastPayload) <= MAX_PAYLOAD_SIZE, "MischiefCastPayload exceeds MTU");
+static_assert(sizeof(DailySeedPayload) <= MAX_PAYLOAD_SIZE, "DailySeedPayload exceeds MTU");
 
 // ============================================================================
 // 4. INLINE CRC16-CCITT (0x1021, INIT 0xFFFF) & FRAME HELPERS

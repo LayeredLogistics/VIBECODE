@@ -63,7 +63,10 @@ public:
     void reconnect();
 
     // Publishes a raw serialized MeshProto::Frame (header + payload + CRC16) over MQTT.
-    bool publishRawFrame(const uint8_t* wireBytes, size_t wireLen, const char* subtopic = "frames");
+    bool publishRawFrame(const uint8_t* wireBytes,
+                         size_t wireLen,
+                         const char* subtopic = "frames",
+                         bool retained = false);
 
     // Convenience helper: packs a typed MeshProto payload and publishes over MQTT.
     template <typename T>
@@ -71,13 +74,14 @@ public:
                         uint32_t dstNodeId,
                         uint16_t seqNum,
                         const T& payload,
-                        const char* subtopic = "frames") {
+                        const char* subtopic = "frames",
+                        bool retained = false) {
         MeshProto::Frame frame{};
         const size_t wireLen = MeshProto::packFrame(
             frame, type, nodeId_, dstNodeId, seqNum, payload
         );
         if (wireLen == 0U) return false;
-        return publishRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, subtopic);
+        return publishRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, subtopic, retained);
     }
 
     const NetStatus& status() const;

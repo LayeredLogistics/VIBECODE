@@ -259,13 +259,16 @@ void NetBridge::reconnect() {
     }
 }
 
-bool NetBridge::publishRawFrame(const uint8_t* wireBytes, size_t wireLen, const char* subtopic) {
+bool NetBridge::publishRawFrame(const uint8_t* wireBytes,
+                                size_t wireLen,
+                                const char* subtopic,
+                                bool retained) {
     if (!initialized_ || !g_mqttClient.connected() || wireBytes == nullptr || wireLen == 0U) {
         return false;
     }
     char topic[64];
     buildTopic((subtopic != nullptr) ? subtopic : "frames", topic, sizeof(topic));
-    const bool ok = g_mqttClient.publish(topic, wireBytes, static_cast<unsigned int>(wireLen), false);
+    const bool ok = g_mqttClient.publish(topic, wireBytes, static_cast<unsigned int>(wireLen), retained);
     if (ok) ++status_.txFrames;
     return ok;
 }
@@ -376,12 +379,15 @@ bool NetBridge::connectMqtt() {
         return false;
     }
 
-    char subTopic[64];
-    buildTopic("frames", subTopic, sizeof(subTopic));
-    g_mqttClient.subscribe(subTopic);
+    char subFrames[64];
+    char subDaily[64];
+    buildTopic("frames", subFrames, sizeof(subFrames));
+    buildTopic("daily", subDaily, sizeof(subDaily));
+    g_mqttClient.subscribe(subFrames);
+    g_mqttClient.subscribe(subDaily);
     status_.mqttConnected = true;
-    Serial.printf("[NET] MQTT connected (%s:%u), subscribed '%s'\n",
-                  d.mqttHost, static_cast<unsigned>(d.mqttPort), subTopic);
+    Serial.printf("[NET] MQTT connected (%s:%u), subscribed '%s' & '%s'\n",
+                  d.mqttHost, static_cast<unsigned>(d.mqttPort), subFrames, subDaily);
     return true;
 }
 

@@ -108,6 +108,21 @@ bool ExplorationEngine::isWalkable(IsoTileType type) {
            type == IsoTileType::kWetFloor;
 }
 
+uint32_t ExplorationEngine::computeRoomSeed(uint32_t dailyWorldSeed, uint8_t floorNum, uint8_t roomNum) {
+    const uint32_t base = (dailyWorldSeed != 0U) ? dailyWorldSeed : 0x5A17BEEFUL;
+    const uint32_t mixed = base ^ (static_cast<uint32_t>(floorNum) << 8) ^ static_cast<uint32_t>(roomNum);
+    return (mixed != 0U) ? mixed : 0x5A17BEEFUL;
+}
+
+bool ExplorationEngine::isBossRoom(uint8_t roomNum) {
+    return roomNum >= kRoomsPerFloor;
+}
+
+bool ExplorationEngine::isBreakTavernAfterFloor(uint8_t clearedFloor, uint8_t tavernInterval) {
+    if (clearedFloor == 0U || tavernInterval == 0U) return false;
+    return (clearedFloor % tavernInterval) == 0U;
+}
+
 bool ExplorationEngine::findPath(const IsoRoomState& room,
                                  uint8_t startCol,
                                  uint8_t startRow,
@@ -206,7 +221,7 @@ void ExplorationEngine::generateRoom(IsoRoomState& room,
     room.roomNum     = roomNum;
     room.torchRadius = (torchRadius < 1U) ? 1U : torchRadius;
 
-    uint32_t rng = (seed != 0U) ? seed : 0x5A17BEEFU;
+    uint32_t rng = (seed != 0U) ? seed : 0x5A17BEEFUL;
 
     const uint8_t doorRow  = static_cast<uint8_t>(1U + (nextRng(rng) % 2U));
     room.tiles[doorRow][4] = IsoTileType::kDoorClosed;
@@ -214,7 +229,8 @@ void ExplorationEngine::generateRoom(IsoRoomState& room,
     const uint8_t chestRow  = (doorRow == 1U) ? 0U : 3U;
     room.tiles[chestRow][4] = IsoTileType::kChestClosed;
 
-    const bool spawnAleStop = (roomNum >= 4U) || ((roomNum >= 2U) && ((nextRng(rng) % 100U) < 35U));
+    const bool bossRoom     = isBossRoom(roomNum);
+    const bool spawnAleStop = bossRoom || ((roomNum >= 2U) && ((nextRng(rng) % 100U) < 35U));
     if (spawnAleStop) {
         const uint8_t aleRow  = (chestRow == 0U) ? 3U : 0U;
         room.tiles[aleRow][4] = IsoTileType::kAleStop;
@@ -247,7 +263,6 @@ void ExplorationEngine::generateRoom(IsoRoomState& room,
     copyName(hero.name, sizeof(hero.name), heroName);
 
     const uint8_t mobCount = data.monsterCount();
-    const bool bossRoom    = (roomNum >= 4U);
     for (uint8_t m = 0; m < 2; ++m) {
         const MonsterDef* def = nullptr;
         if (mobCount > 0U) {

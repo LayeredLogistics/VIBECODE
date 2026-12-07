@@ -9,11 +9,13 @@ namespace sunkpint {
 
 class StorageManager;
 
-constexpr uint8_t kMaxPlayerSeats       = 8;
-constexpr uint8_t kChronicleMaxEntries  = 6;
-constexpr size_t  kChronicleLineLen     = 64;
-constexpr uint8_t kPlayerFlagInDungeon  = 0x01;
-constexpr uint8_t kPlayerFlagDunceCap   = 0x02;
+constexpr uint8_t kMaxPlayerSeats        = 8;
+constexpr uint8_t kChronicleMaxEntries   = 6;
+constexpr size_t  kChronicleLineLen      = 64;
+constexpr uint8_t kPlayerFlagInDungeon   = 0x01;
+constexpr uint8_t kPlayerFlagDunceCap    = 0x02;
+constexpr uint8_t kDefaultRolloverHour   = 6;
+constexpr uint8_t kDefaultRolloverMinute = 0;
 
 struct MasterSeatState {
     bool     active     = false;
@@ -46,11 +48,22 @@ public:
     // Returns true if world state changed (caller should refresh War-Room UI / schedule save).
     bool handleIncomingFrame(const MeshProto::Frame& frame, uint32_t nowMs);
 
-    // Marks seats offline if no packet received within timeoutMs; advances worldTick_.
+    // Marks seats offline if no packet received within timeoutMs.
     bool pruneStaleSeats(uint32_t nowMs, uint32_t timeoutMs = 15000);
 
-    // Builds a WORLD_STATE broadcast payload for MQTT sync ticks.
+    // Checks RTC date & HH:MM against scheduled rollover time. Returns true if a new daily seed rolled.
+    bool checkDailyRollover(uint32_t dayStamp, uint8_t hour, uint8_t minute, uint32_t entropy);
+
+    // Forces an immediate daily seed & dungeon-rule rollover.
+    void forceDailyRollover(uint32_t dayStamp, uint32_t entropy);
+
+    // Sets the scheduled daily rollover time (HH:MM, 24-hour).
+    void setRolloverTime(uint8_t hour, uint8_t minute);
+
+    // Builds MQTT broadcast payloads.
     MeshProto::WorldStatePayload buildWorldStatePayload();
+    MeshProto::DailySeedPayload  buildDailySeedPayload() const;
+    const MeshProto::DailySeedPayload& dailySeed() const;
 
     void addChronicle(const char* fmt, ...);
 
@@ -64,8 +77,11 @@ public:
     void formatChronicleBody(char* buf, size_t bufSize) const;
 
 private:
-    uint32_t        worldTick_ = 0;
-    MasterSeatState seats_[kMaxPlayerSeats]{};
+    void deriveDailyRules(uint32_t seed);
+
+    uint32_t                    worldTick_ = 0;
+    MeshProto::DailySeedPayload daily_{};
+    MasterSeatState             seats_[kMaxPlayerSeats]{};
 
     char    chronicle_[kChronicleMaxEntries][kChronicleLineLen]{};
     uint8_t chronicleCount_ = 0;
