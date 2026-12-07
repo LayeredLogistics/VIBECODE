@@ -5,6 +5,7 @@
 #include <cstring>
 #include <esp_mac.h>
 
+#include "AiDirector.h"
 #include "AppConfig.h"
 #include "AudioEngine.h"
 #include "CombatEngine.h"
@@ -35,7 +36,7 @@ constexpr uint32_t kHeroSaveDebounceMs   = 3000;
 constexpr uint32_t kWorldSaveDebounceMs  = 4000;
 constexpr uint32_t kWalkStepIntervalMs   = 160;
 constexpr uint8_t  kBaseMaxTorchFuel     = 8;
-constexpr size_t   kSerialCmdBufSize     = 128;
+constexpr size_t   kSerialCmdBufSize     = 160;
 
 uint32_t g_nodeId              = 0;
 uint16_t g_seqNum              = 0;
@@ -72,6 +73,7 @@ sunkpint::GearVault       g_vault;
 sunkpint::NetBridge       g_net;
 sunkpint::MasterEngine    g_master;
 sunkpint::CoopEngine      g_coop;
+sunkpint::AiDirector      g_ai;
 sunkpint::UiShell         g_ui;
 sunkpint::IsoRenderer     g_iso;
 sunkpint::IsoRoomState    g_room{};
@@ -139,6 +141,33 @@ void onOtaProgress(const char* stage, uint8_t pct, void*) {
         g_ui.setInspectorText("OTA UPDATE", body);
         DisplayDriver::tick();
     }
+}
+
+void onAiPackReady(const sunkpint::DailyDirectorPack& pack, bool ok, const char* statusMsg, void*) {
+    if (!ok) {
+        Serial.printf("[AI] Director failed: %s\n", (statusMsg != nullptr) ? statusMsg : "Unknown error");
+        if (g_displayReady) g_ui.setInspectorText("AI DIRECTOR", statusMsg);
+        if (g_audioReady) g_audio.playTone(220, 70);
+        return;
+    }
+
+    g_tavern.addGossip("AI Floor: %s (Boss: %s)", pack.floorTheme, pack.bossName);
+    g_tavern.addGossip("Rumor: %s", pack.tavernRumor);
+    refreshTavernDockUi();
+
+    if (g_config.isMaster()) {
+        g_master.addChronicle("AI: %s | Boss: %s (%u HP)",
+                              pack.floorTheme, pack.bossName, static_cast<unsigned>(pack.bossHp));
+        refreshMasterWarRoomUi();
+    }
+
+    if (g_displayReady) {
+        char body[140];
+        std::snprintf(body, sizeof(body), "%s\nBoss: %s (%u HP)\n%s",
+                      pack.floorTheme, pack.bossName, static_cast<unsigned>(pack.bossHp), pack.tavernRumor);
+        g_ui.setInspectorText("AI DIRECTOR READY", body);
+    }
+    if (g_audioReady) g_audio.playTestChime();
 }
 
 sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
@@ -1472,6 +1501,41 @@ void handleOtaCli(const char* subCmd) {
     Serial.println("[OTA] Usage: OTA CHECK | OTA CONTENT | OTA FIRMWARE");
 }
 
+void handleAiCli(const char* subCmd) {
+    if (startsWithIgnoreCase(subCmd, "GEN") && subCmd[3] == '\0') {
+        const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+        char ctx[64];
+        std::snprintf(ctx, sizeof(ctx), "%s (Floor %u, %u online)",
+                      (cls != nullptr) ? cls->name : "Adventurer",
+                      static_cast<unsigned>(g_floorNum),
+                      static_cast<unsigned>(g_master.onlineCount()));
+        if (g_ai.requestDailyPack(g_floorNum, ctx)) {
+            Serial.println("[AI] Async Gemini request launched on Core 0...");
+        } else {
+            Serial.printf("[AI] Could not start: %s\n", g_ai.lastStatus());
+        }
+        return;
+    }
+
+    if (startsWithIgnoreCase(subCmd, "STATUS") && subCmd[6] == '\0') {
+        const sunkpint::DailyDirectorPack& p = g_ai.currentPack();
+        Serial.printf("[AI] State=%s | Key=%s | Status=%s\n",
+                      sunkpint::AiDirector::stateName(g_ai.state()),
+                      g_ai.hasApiKey() ? "SET" : "UNSET",
+                      g_ai.lastStatus());
+        Serial.printf("  Theme:  %s (%s)\n", p.floorTheme, p.floorIntro);
+        Serial.printf("  Boss:   %s (HP %u, ATK %u) - \"%s\"\n",
+                      p.bossName, static_cast<unsigned>(p.bossHp),
+                      static_cast<unsigned>(p.bossAtk), p.bossTaunt);
+        Serial.printf("  Bounty: %s (+%uG) - %s\n",
+                      p.bountyTitle, static_cast<unsigned>(p.bountyRewardG), p.bountyDesc);
+        Serial.printf("  Rumor:  %s\n", p.tavernRumor);
+        return;
+    }
+
+    Serial.println("[AI] Usage: AIKEY <gemini_key> | AI GEN | AI STATUS");
+}
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
@@ -1484,6 +1548,16 @@ void handleSerialCommand(char* line) {
         if (g_net.status().portalActive) g_net.stopPortal();
         else g_net.startPortal();
         refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "AIKEY") && (line[5] == '\0' || std::isspace(static_cast<unsigned char>(line[5])))) {
+        const char* key = skipSpaces(line + 5);
+        g_ai.setApiKey(key);
+        Serial.printf("[AI] Gemini API key %s.\n", g_ai.hasApiKey() ? "configured in RAM" : "cleared");
+        return;
+    }
+    if (startsWithIgnoreCase(line, "AI") && (line[2] == '\0' || std::isspace(static_cast<unsigned char>(line[2])))) {
+        handleAiCli(skipSpaces(line + 2));
         return;
     }
     if (startsWithIgnoreCase(line, "OTAURL") && (line[6] == '\0' || std::isspace(static_cast<unsigned char>(line[6])))) {
@@ -1694,7 +1768,7 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) refreshClockHud();
         return;
     }
-    Serial.println("[CLI] OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] AIKEY | AI [GEN|STATUS] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
@@ -1720,6 +1794,7 @@ void setup() {
     g_cfgLoaded  = g_config.load(g_storage);
     g_dataLoaded = g_gameData.load(g_storage, false);
     g_vault.loadTables(g_storage, false);
+    g_ai.begin(&g_storage, onAiPackReady, nullptr);
     restoreClassFromConfig();
     applyConfigBrightness();
 
@@ -1769,6 +1844,7 @@ void loop() {
     DisplayDriver::tick();
     g_audio.tick();
     g_net.tick();
+    g_ai.tick(isSafeForFlashWrite());
     pollSerialCli();
 
     const uint32_t now = millis();

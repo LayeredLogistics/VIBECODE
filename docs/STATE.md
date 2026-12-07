@@ -126,3 +126,42 @@
 - [ ] **Goal 5.4 — Two-Tier Remote Wi-Fi OTA:** Tier-1 LittleFS `manifest.json` asset sync + Tier-2 HTTPS SHA256-verified `firmware.bin` dual-slot updates.
 - [ ] **Phase 6 — Gemini AI Director & Voiced NPCs:** Goal 6.1 (Procedural Floors & Bounties) + Goal 6.2 (`gemini-3.8-flash-tts` 24 kHz voiced NPCs).
 - [ ] **Phase 7 — Final Polish & Release Prep:** Goal 7.1 (Splash, Audio Ducking, Battery UX) + Goal 7.2 (8-Player Stress Test & Modding Guide).
+
+
+# Project Checkpoint & Roadmap (`STATE.md`)
+
+**Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
+**Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
+**Status:** **Phases 1–5 + Goal 6.1 Complete & Hardware-Verified (Zero-Jitter).** CrowPanel Advance 5.0 runs the full persistent solo/co-op loop with `12 MHz` RGB565 PCLK, `800x20` x 2 Internal DMA SRAM LVGL draw buffers, Tavern-Idle Flash Save Gate (`isSafeForFlashWrite()`), PSRAM-allocated atomic `SaveManager`, `NetBridge` Wi-Fi/SoftAP captive portal + MQTT binary frame bridge, `MasterEngine` War-Room (`role=master`), `CoopEngine` drop-in allies + Mischief cards, `OtaUpdater` (Tier-1 Content + Tier-2 Firmware SHA-256 OTA), and **Goal 6.1 (`AiDirector`)**: async Core 0 Gemini `gemini-3.5-flash-lite` JSON Director with `Stream`-based `PsramBufferSink` chunk decoding, Tavern-Idle LittleFS `/game_data/daily_director.json` caching, Tavern Gossip & Master Chronicle injection, and `AIKEY`/`AI GEN`/`AI STATUS` Serial CLI.
+
+## Exact Next Task
+> **Phase 6 — Goal 6.2 (Voiced NPCs & Tavern Recaps):**
+> 1. Implement `VoiceEngine` (`VoiceEngine.h/.cpp`) running an async Core 0 FreeRTOS task that calls Gemini TTS (`responseModalities: ["AUDIO"]`, 24 kHz 16-bit mono PCM) to voice the Barkeep's daily Tavern Rumor, Boss Taunts, and custom lines.
+> 2. Base64-decode the returned PCM audio directly into a PSRAM buffer and hand it off to `AudioEngine::playPcm()` on Core 1 so it plays cleanly through the onboard I2S speaker (`DOUT=4, BCLK=5, LRC=6`, `0x30` amp gate) without blocking LVGL.
+> 3. Wire `VoiceEngine` into `main.cpp` with `SAY <text>` and `VOICE RUMOR` Serial CLI commands (and optional auto-voice when `AI GEN` finishes).
+
+## Current Verified Baseline
+- [x] **Goal 0.1–0.3:** Dual-env `platformio.ini`, root `include/lv_conf.h`, `shared/Protocol.h`, and `docs/ARCHITECTURE.md` locked.
+- [x] **Goal 1.1–1.3:** 16 MB Dual-OTA + LittleFS (`partitions_sunkpint_16mb.csv`), `StorageManager`, `AppConfig`, `DisplayDriver` (`12 MHz` PCLK, `800x20` x 2 Internal DMA SRAM LVGL buffers), `RtcClock` (`0x51`), and Core 0 I2S `AudioEngine`.
+- [x] **Goal 2.1–2.3:** Dark-Fantasy `UiTheme` + `UiShell`, PSRAM `GameData` (8 classes, 39 cards, 8 monsters, 4 curses), and animated `CardWidget`.
+- [x] **Goal 3.1–3.4:** PSRAM `IsoRenderer` (`792x308`), `ExplorationEngine` (BFS + blind d20), `CombatEngine` (5x4 tactical cards + knockback), and `WalkOfShame` (Strikes 1–4+, Dunce Cap, Cursed Trait Card, Penance bail).
+- [x] **Goal 4.1–4.3:** `TavernHub` (Bounties, Forge & Brew, Gossip), `GearVault` (24,576+ procedural items, 8 equip slots, Backpack/Footlocker, Carried/Vaulted Gold), and PSRAM-allocated atomic `SaveManager` (`/saves/hero_save.json`).
+- [x] **Goal 5.1–5.4:** `NetBridge` (Wi-Fi/SoftAP portal + MQTT binary frame bridge), `MasterEngine` War-Room (`role=master`), `CoopEngine` (drop-in `kAlly` + Mischief cards), and `OtaUpdater` (self-contained FIPS 180-4 SHA-256, Tier-1 Content + Tier-2 Firmware OTA).
+- [x] **Goal 6.1 — Gemini AI Director Verified:** `AiDirector.h/.cpp` using `gemini-3.5-flash-lite`, Core 0 FreeRTOS worker, `Stream`-based `PsramBufferSink` (de-chunked HTTP), PSRAM JSON buffers, `/game_data/daily_director.json` Tavern-Idle cache, and `AIKEY`/`AI GEN`/`AI STATUS` Serial CLI.
+
+## Locked Hardware & Build Truths (`DO NOT CHANGE`)
+- **`platformio.ini` Defaults:** Keep `default_envs = crowpanel_5_advance`.
+- **Rear DIP Switch (`0 0`):** Permanently set to `0 0` (`mic&spk`). `GPIO4`/`5`/`6` are I2S audio; storage lives on internal LittleFS (`partitions_sunkpint_16mb.csv`).
+- **Serial Console Routing:** `crowpanel_5_advance` uses `-DARDUINO_USB_CDC_ON_BOOT=0` (CH340 UART0); `heltec_v4_r8` keeps `-DARDUINO_USB_CDC_ON_BOOT=1`.
+- **LVGL v8.4 & Internal DMA SRAM Buffers:** `-Iinclude` mandatory; keep LVGL double draw buffers (`800x20` x 2, 64 KB) in `MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA`.
+- **RGB565 PCLK & Tavern-Idle Save Gate:** Keep `freq_write = 12000000` (12 MHz) in `DisplayDriver.cpp` and gate all deferred LittleFS writes in `main.cpp` behind `isSafeForFlashWrite()` (Tavern mode, no modals open, audio idle) so MSPI Flash sector erases never starve the RGB GDMA FIFO during gameplay.
+- **No Large Structs on `loopTask` Stack:** Allocate `HeroSaveSnapshot` (~7.5 KB) in PSRAM via `ps_calloc` and zero in-place with `std::memset`.
+- **ESP-IDF I2S Driver API:** Use `<driver/i2s_std.h>` (`I2S_NUM_0`); never touch `Wire` from Core 0.
+- **Gemini API & Chunked HTTP:** Use `gemini-3.5-flash-lite` (not `gemini-2.5-flash`) and `HTTPClient::writeToStream()` with a `Stream`-derived PSRAM sink so chunked transfer encoding is decoded cleanly.
+
+## Progressive Build Roadmap (Attainable Goals)
+- [x] **Phase 1–5:** Hardware, UI, Isometric Combat, Tavern Hub, Atomic Saves, Wi-Fi/MQTT, Master War-Room, Co-Op/Mischief & Two-Tier OTA *(COMPLETE)*
+- [x] **Goal 6.1 — Procedural Floors & Bounties:** Async Gemini JSON Director cached to LittleFS *(COMPLETE)*
+- [ ] **Goal 6.2 — Voiced NPCs & Tavern Recaps:** Gemini TTS (24 kHz PCM) decoded into PSRAM and played via `AudioEngine` I2S speaker.
+- [ ] **Phase 7 — Final Polish & Release Prep:** Goal 7.1 (Splash, Audio Ducking, Battery UX) + Goal 7.2 (8-Player Stress Test & Modding Guide).
+
