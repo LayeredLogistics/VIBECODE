@@ -374,11 +374,26 @@ void openCardDraftModal() {
 
 void openRenovationsAndCemeteryModal() {
     g_activeTavernModal = 18;
-    char renoBody[320], cemBody[220], statsBody[120], fullBody[520];
-    g_tavern.formatRenovationsBody(renoBody, sizeof(renoBody), g_trophies);
-    g_shame.formatCemeterySummary(cemBody, sizeof(cemBody));
-    g_tavern.formatCampaignStats(statsBody, sizeof(statsBody), g_trophies);
-    std::snprintf(fullBody, sizeof(fullBody), "%s\n\nSUNKEN CEMETERY:\n%s\n\n%s", renoBody, cemBody, statsBody);
+    const auto& st = g_tavern.stats();
+    const sunkpint::TombstoneEntry* topRip = g_shame.cemeteryAt(0);
+    char fullBody[440];
+    std::snprintf(fullBody, sizeof(fullBody),
+                  "Trophies: %u | Runs:%u Kills:%u Bosses:%u Gold:%luG\n"
+                  "1) %s (%uT): %s\n"
+                  "2) %s (%uT): %s\n"
+                  "3) %s (%uT): %s\n"
+                  "RIP (%u): %s",
+                  static_cast<unsigned>(g_trophies),
+                  static_cast<unsigned>(st.totalRuns), static_cast<unsigned>(st.totalKills),
+                  static_cast<unsigned>(st.totalBosses), static_cast<unsigned long>(st.totalGoldEarned),
+                  sunkpint::TavernHub::renoDef(0).title, static_cast<unsigned>(sunkpint::TavernHub::renoDef(0).trophyCost),
+                  g_tavern.hasRenovation(sunkpint::TavernRenoKind::kGildedTap) ? "BUILT" : "OPEN",
+                  sunkpint::TavernHub::renoDef(1).title, static_cast<unsigned>(sunkpint::TavernHub::renoDef(1).trophyCost),
+                  g_tavern.hasRenovation(sunkpint::TavernRenoKind::kReinforcedOak) ? "BUILT" : "OPEN",
+                  sunkpint::TavernHub::renoDef(2).title, static_cast<unsigned>(sunkpint::TavernHub::renoDef(2).trophyCost),
+                  g_tavern.hasRenovation(sunkpint::TavernRenoKind::kMemorialLanterns) ? "BUILT" : "OPEN",
+                  static_cast<unsigned>(g_shame.cemeteryCount()),
+                  topRip ? topRip->epitaph : "No fallen heroes yet.");
 
     const bool ok0 = !g_tavern.hasRenovation(sunkpint::TavernRenoKind::kGildedTap) && g_trophies >= sunkpint::TavernHub::renoDef(0).trophyCost;
     const bool ok1 = !g_tavern.hasRenovation(sunkpint::TavernRenoKind::kReinforcedOak) && g_trophies >= sunkpint::TavernHub::renoDef(1).trophyCost;
@@ -1663,7 +1678,7 @@ void handleSerialCommand(char* line) {
         refreshDiagnosticsPanel();
         return;
     }
-    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(*line)))) {
         const char* arg = skipSpaces(line + 4);
         if (*arg == '\0') { g_net.logStatus(); return; }
         const char* sp = std::strchr(arg, ' ');
@@ -1682,7 +1697,7 @@ void handleSerialCommand(char* line) {
         refreshDiagnosticsPanel();
         return;
     }
-    if (startsWithIgnoreCase(line, "MQTT") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+    if (startsWithIgnoreCase(line, "MQTT") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(*line)))) {
         const char* arg = skipSpaces(line + 4);
         if (*arg == '\0') { g_net.logStatus(); return; }
         const char* sp = std::strchr(arg, ' ');

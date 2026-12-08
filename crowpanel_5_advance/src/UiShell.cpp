@@ -23,16 +23,16 @@ struct TavernSlotPreset {
 
 constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
     {"BOUNTY BOARD", "Pick a Contract", "QUEST", "OPEN",
-     "Tap again to pick or claim tonight's cellar delve contract.",
+     "Tap again for delve contracts & payouts.",
      RarityTier::kLegendary, UiColors::kGold},
     {"FORGE & BREW", "Gear & Tonics", "SHOP", "GOLD",
-     "Tap again to buy Stew (Heal), Torch Refills, or Whetstone upgrades.",
+     "Tap again for Stew, Torch, or Forge DMG.",
      RarityTier::kUncommon, UiColors::kEmerald},
     {"TAVERN GOSSIP", "Rumors & Recaps", "LORE", "LOG",
-     "Tap again to read recent cellar kills, d20 rolls, and tavern banter.",
+     "Tap again for Gossip, Vault, or Renos.",
      RarityTier::kRare, UiColors::kArcane},
     {"WALK OF SHAME", "Strikes: 0/4", "CURSE", "CLEAN",
-     "No active Hangover, Dunce Cap, or Soul-Debt penalties.",
+     "No active Hangover, Dunce Cap, or Debt.",
      RarityTier::kCommon, UiColors::kBorderIron}
 };
 
@@ -577,8 +577,8 @@ void UiShell::buildRightPanel(lv_obj_t* scr) {
     lv_obj_set_width(lblInspectorTitle_, 220);
 
     lblInspectorBody_ = makeLabel(rightPanel_, UiTheme::fontSmall(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblInspectorBody_, 0, 28);
-    lv_obj_set_size(lblInspectorBody_, 220, 132);
+    lv_obj_set_pos(lblInspectorBody_, 0, 24);
+    lv_obj_set_size(lblInspectorBody_, 220, 138);
     lv_label_set_long_mode(lblInspectorBody_, LV_LABEL_LONG_WRAP);
 
     btnModeToggle_ = makeActionBtn(rightPanel_, 0, 166, 220, 58, UiTheme::btnBrassStyle(), "DELVE FLOOR 1", &lblModeToggle_);
@@ -680,7 +680,7 @@ void UiShell::buildTavernModal(lv_obj_t* scr) {
 
     lblTavernTitle_ = makeLabel(tavernModalBox_, UiTheme::fontLarge(), UiColors::kGold, "TAVERN");
     lblTavernBody_  = makeLabel(tavernModalBox_, UiTheme::fontSmall(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblTavernBody_, 0, 42); lv_obj_set_size(lblTavernBody_, 624, 170);
+    lv_obj_set_pos(lblTavernBody_, 0, 34); lv_obj_set_size(lblTavernBody_, 632, 182);
     lv_label_set_long_mode(lblTavernBody_, LV_LABEL_LONG_WRAP);
 
     for (uint8_t i = 0; i < 3; ++i) {
@@ -776,7 +776,7 @@ void UiShell::applyModeVisuals() {
             lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
             lv_label_set_text(lblStageSub_, "Tavern Hub  |  Swipe or double-tap dock cards");
             lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
-            setInspectorText("TAVERN HUB", "Cycle classes, summon AI, or tap DELVE FLOOR 1.");
+            setInspectorText("TAVERN HUB", "Cycle classes, summon AI, or delve.");
         }
     }
     refreshStageViewport();
