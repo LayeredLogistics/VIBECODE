@@ -140,6 +140,7 @@ void scheduleConfigSave();
 void scheduleHeroSave();
 void scheduleWorldSave();
 void triggerHeroKnockout();
+void triggerDreamWakeUpReset();
 void applyShellModeHooks(sunkpint::ShellMode mode);
 void breachToNextRoom(bool allowEncounter);
 void applyIncomingMischief(const MeshProto::MischiefCastPayload& cast);
@@ -371,6 +372,22 @@ void openCardDraftModal() {
     g_ui.openTavernModal("DRAFT A CARD!", body, sunkpint::UiColors::kGold, labels, enabled, 3U);
 }
 
+void openRenovationsAndCemeteryModal() {
+    g_activeTavernModal = 18;
+    char renoBody[320], cemBody[220], statsBody[120], fullBody[520];
+    g_tavern.formatRenovationsBody(renoBody, sizeof(renoBody), g_trophies);
+    g_shame.formatCemeterySummary(cemBody, sizeof(cemBody));
+    g_tavern.formatCampaignStats(statsBody, sizeof(statsBody), g_trophies);
+    std::snprintf(fullBody, sizeof(fullBody), "%s\n\nSUNKEN CEMETERY:\n%s\n\n%s", renoBody, cemBody, statsBody);
+
+    const bool ok0 = !g_tavern.hasRenovation(sunkpint::TavernRenoKind::kGildedTap) && g_trophies >= sunkpint::TavernHub::renoDef(0).trophyCost;
+    const bool ok1 = !g_tavern.hasRenovation(sunkpint::TavernRenoKind::kReinforcedOak) && g_trophies >= sunkpint::TavernHub::renoDef(1).trophyCost;
+    const bool ok2 = !g_tavern.hasRenovation(sunkpint::TavernRenoKind::kMemorialLanterns) && g_trophies >= sunkpint::TavernHub::renoDef(2).trophyCost;
+    const char* labels[3] = {"BUILD TAP 1T", "BUILD OAK 2T", "LANTERN 3T"};
+    const bool enabled[3] = {ok0, ok1, ok2};
+    g_ui.openTavernModal("RENOS & CEMETERY", fullBody, sunkpint::UiColors::kGold, labels, enabled, 3U);
+}
+
 void servicePendingMischiefHazard() {
     if (g_ui.mode() != sunkpint::ShellMode::kDungeon) return;
     MeshProto::MischiefCastPayload pending{};
@@ -434,13 +451,14 @@ void onNetPortalSaved(void*) {
 uint8_t maxApForActiveClass() {
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     const uint8_t base = g_shame.effectiveMaxAp((cls != nullptr) ? cls->baseAp : 6U);
-    return (g_tavern.activeFlight() == sunkpint::DrinkFlight::kEspressoStout) ? static_cast<uint8_t>(base + 1U) : base;
+    const uint8_t flt  = (g_tavern.activeFlight() == sunkpint::DrinkFlight::kEspressoStout) ? 1U : 0U;
+    return static_cast<uint8_t>(base + flt + g_tavern.renoBonusAp());
 }
 
 uint16_t maxHpForActiveClass() {
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     const int32_t flightHp = (g_tavern.activeFlight() == sunkpint::DrinkFlight::kHairOfTheDog) ? 4 : 0;
-    const int32_t total = ((cls != nullptr) ? cls->baseHp : 24) + g_vault.equippedTotals().bonusHp + flightHp;
+    const int32_t total = ((cls != nullptr) ? cls->baseHp : 24) + g_vault.equippedTotals().bonusHp + flightHp + g_tavern.renoBonusHp();
     return (total < 10) ? 10U : static_cast<uint16_t>(total);
 }
 
@@ -453,7 +471,7 @@ int8_t d20BonusForActiveClass() {
 
 uint8_t maxTorchFuel() {
     const int16_t flightTrc = (g_tavern.activeFlight() == sunkpint::DrinkFlight::kEspressoStout) ? 2 : 0;
-    const int16_t cap = static_cast<int16_t>(kBaseMaxTorchFuel) + (g_vault.equippedTotals().bonusTorch > 0 ? g_vault.equippedTotals().bonusTorch : 0) + flightTrc;
+    const int16_t cap = static_cast<int16_t>(kBaseMaxTorchFuel) + (g_vault.equippedTotals().bonusTorch > 0 ? g_vault.equippedTotals().bonusTorch : 0) + flightTrc + g_tavern.renoBonusTorch();
     return (cap > 12) ? 12U : static_cast<uint8_t>(cap);
 }
 
@@ -544,6 +562,16 @@ bool saveHeroNow() {
     for (uint8_t i = 0; i < sunkpint::kQuickBeltSlots; ++i) snap->quickBelt[i] = g_vault.quickBeltAt(i);
     snap->barTabDebt = g_tavern.barTabDebt(); snap->activeFlight = g_tavern.activeFlight();
     snap->activeBarBet = g_tavern.activeBarBet(); snap->wheelSpinDay = g_tavern.wheelSpinDay();
+
+    // Goal 8.5 persistence
+    snap->deadClassMask  = g_shame.deadClassMask();
+    snap->renovationMask = g_tavern.renovationMask();
+    snap->stats          = g_tavern.stats();
+    snap->cemeteryCount  = g_shame.cemeteryCount();
+    for (uint8_t i = 0; i < snap->cemeteryCount && i < sunkpint::kCemeteryMaxEntries; ++i) {
+        if (const sunkpint::TombstoneEntry* e = g_shame.cemeteryAt(i)) snap->cemetery[i] = *e;
+    }
+
     snap->runDeckCount = g_runDeckCount;
     for (uint8_t i = 0; i < g_runDeckCount && i < sunkpint::kMaxRunDeckSize; ++i)
         if (g_runDeck[i] != nullptr) std::snprintf(snap->runDeckIds[i], 24, "%s", g_runDeck[i]->id);
@@ -686,7 +714,12 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
                    : ((g_heroWakeHp > 0U) ? g_heroWakeHp : maxHp));
     if (resetDelve && g_tavern.activeBarBet() == sunkpint::BarBetKind::kGlassCannon) curHp = maxHp / 2U;
     if (curHp > maxHp) curHp = maxHp;
-    if (resetDelve) { g_floorNum = 1U; g_roomNum = 1U; g_torchFuel = 6U; g_heroWakeHp = 0U; g_floorCatAdopted = false; g_combatState.liquidCourage = 0U; }
+    if (resetDelve) {
+        g_floorNum = 1U; g_roomNum = 1U;
+        g_torchFuel = static_cast<uint8_t>(6U + g_tavern.renoBonusTorch());
+        g_heroWakeHp = 0U; g_floorCatAdopted = false; g_combatState.liquidCourage = 0U;
+        g_tavern.recordRunStarted();
+    }
     g_torchRadius = radiusFromTorchFuel(g_torchFuel);
 
     const uint32_t roomSeed = sunkpint::ExplorationEngine::computeRoomSeed(g_dailySeed.dailyWorldSeed, g_floorNum, g_roomNum);
@@ -720,7 +753,7 @@ void grantProceduralDrop(bool isBossDrop) {
     const sunkpint::GearItem item = g_vault.rollLoot(g_floorNum, isBossDrop, makeSeed(), isLastCallNow());
     if (!item.valid) return;
     if (g_vault.addToBackpack(item)) g_tavern.addGossip("Looted: %s!", item.name);
-    else { g_vault.addCarriedGold(item.goldValue); g_tavern.addGossip("Bag full! Auto-sold %s (+%uG).", item.name, static_cast<unsigned>(item.goldValue)); }
+    else { g_vault.addCarriedGold(item.goldValue); g_tavern.recordGoldEarned(item.goldValue); g_tavern.addGossip("Bag full! Auto-sold %s (+%uG).", item.name, static_cast<unsigned>(item.goldValue)); }
     refreshTavernDockUi(); scheduleHeroSave();
 }
 
@@ -780,9 +813,10 @@ void openFinalBossTrophyModal() {
 
 void handleFinalBossCleared() {
     syncDailyReDiveState();
-    ++g_trophies;
+    g_trophies = static_cast<uint16_t>(g_trophies + 1U + g_tavern.renoBonusBossTrophies());
+    g_tavern.recordBossKill(1U);
     if (g_tavern.activeBarBet() != sunkpint::BarBetKind::kNone) {
-        ++g_trophies; g_vault.addCarriedGold(50U); g_tavern.setActiveBarBet(sunkpint::BarBetKind::kNone);
+        ++g_trophies; g_vault.addCarriedGold(50U); g_tavern.recordGoldEarned(50U); g_tavern.setActiveBarBet(sunkpint::BarBetKind::kNone);
     }
     g_trophyEarnedThisDive = true;
     refreshTavernDockUi(); scheduleHeroSave();
@@ -795,7 +829,9 @@ void handleRoomClearedAfterAttack() {
     g_roomClearedRewarded = true;
     const bool isBoss      = sunkpint::ExplorationEngine::isBossRoom(g_roomNum);
     const bool isFinalBoss = isBoss && !g_inContinuedDive && (g_floorNum >= g_dailySeed.totalFloors);
-    g_vault.addCarriedGold(isFinalBoss ? 50U : 20U);
+    const uint32_t gReward = isFinalBoss ? 50U : 20U;
+    g_vault.addCarriedGold(gReward); g_tavern.recordGoldEarned(gReward);
+    if (isBoss) g_tavern.recordBossKill(1U);
     grantProceduralDrop(isBoss);
     if (isFinalBoss) handleFinalBossCleared();
     else if (isBoss && g_runDeckCount < sunkpint::kMaxRunDeckSize) openCardDraftModal();
@@ -892,7 +928,7 @@ void openTavernScreen(uint8_t slotIdx) {
         g_ui.openTavernModal("FORGE & BREW", body, sunkpint::UiColors::kEmerald, labels, enabled, 3U);
     } else {
         g_tavern.formatGossipBody(body, sizeof(body));
-        const char* labels[3] = {"BACKPACK >", "GAMBLE >", "MISCHIEF >"};
+        const char* labels[3] = {"VAULT / GAMBLE", "MISCHIEF", "RENOS & RIP"};
         const bool enabled[3] = {true, true, true};
         g_ui.openTavernModal("TAVERN GOSSIP", body, sunkpint::UiColors::kArcane, labels, enabled, 3U);
     }
@@ -942,13 +978,28 @@ void syncActiveClassToUi() {
     if (total == 0U || g_activeClassIdx >= total) g_activeClassIdx = 0U;
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     g_vault.resetCharacter(cls ? cls->startGold : 50U);
-    g_shame.reset(); g_tavern.reset();
+    g_shame.resetRunStrikesOnly();
+    g_tavern.resetRunStateKeepCampaign();
     g_inContinuedDive = false; g_reDiveDepth = 0; g_trophyEarnedThisDive = false;
     initRunDeckForClass();
     g_currentAp = maxApForActiveClass();
     buildProceduralRoom(true);
     rebuildDungeonHand();
     if (g_displayReady) { g_ui.setActiveClass(cls, g_activeClassIdx, total); refreshTavernDockUi(); refreshTopBar(); }
+}
+
+void triggerDreamWakeUpReset() {
+    g_tavern.recordDreamReset();
+    g_shame.reset();
+    g_tavern.reset();
+    g_vault.resetCharacter(50U);
+    g_trophies = 0U;
+    g_inContinuedDive = false; g_reDiveDepth = 0; g_reDiveUsedToday = false; g_trophyEarnedThisDive = false;
+    g_activeClassIdx = 0U;
+    syncActiveClassToUi();
+    saveHeroNow();
+    g_ui.setInspectorText("IT WAS ALL A DREAM", "You wake up at the bar. Clean slate & fresh run!");
+    if (g_audioReady) g_audio.playTestChime();
 }
 
 bool restoreHeroFromSave() {
@@ -962,7 +1013,12 @@ bool restoreHeroFromSave() {
     g_vault.restoreState(snap->carriedGold, snap->vaultedGold, snap->equipped, snap->backpack, snap->backpackCount, snap->footlocker, snap->footlockerCount);
     g_vault.setScrap(snap->scrap); g_vault.setStorageTiers(snap->satchelTier, snap->trunkTier); g_vault.setQuickBelt(snap->quickBelt);
     g_shame.restoreState(snap->shame);
-    g_tavern.reset(); g_tavern.restoreState(snap->activeBounty, snap->bountyProgress, snap->forgeBonusDmg);
+    g_shame.setDeadClassMask(snap->deadClassMask);
+    g_shame.restoreCemetery(snap->cemetery, snap->cemeteryCount);
+    g_tavern.reset();
+    g_tavern.restoreState(snap->activeBounty, snap->bountyProgress, snap->forgeBonusDmg);
+    g_tavern.setRenovationMask(snap->renovationMask);
+    g_tavern.setStats(snap->stats);
     g_tavern.setBarTabDebt(snap->barTabDebt); g_tavern.setActiveFlight(snap->activeFlight);
     g_tavern.setActiveBarBet(snap->activeBarBet); g_tavern.setWheelSpinDay(snap->wheelSpinDay);
 
@@ -1056,15 +1112,31 @@ void triggerHeroKnockout() {
         g_vault.applyGreedPenalty(kGreedVaultLossPct);
         g_inContinuedDive = false; g_reDiveDepth = 0; g_trophyEarnedThisDive = false;
     }
-    const sunkpint::KnockoutReport rep = g_shame.applyKnockout(maxHpForActiveClass(), g_vault, g_gameData, makeSeed());
+    const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+    const sunkpint::KnockoutReport rep = g_shame.applyKnockout(
+        maxHpForActiveClass(), g_vault, g_gameData, makeSeed(),
+        g_activeClassIdx, cls ? cls->name : "Hero", g_floorNum, greedyKo, g_gameData.classCount()
+    );
     g_tavern.setActiveFlight(sunkpint::DrinkFlight::kNone);
     g_tavern.setActiveBarBet(sunkpint::BarBetKind::kNone);
     g_heroWakeHp = rep.wakeHp;
+
+    if (rep.classStruckOut && !rep.allClassesFallen) {
+        const uint8_t total = g_gameData.classCount();
+        for (uint8_t step = 1U; step < total; ++step) {
+            const uint8_t cand = static_cast<uint8_t>((g_activeClassIdx + step) % total);
+            if (!g_shame.isClassDead(cand)) { g_activeClassIdx = cand; break; }
+        }
+    }
+
     buildProceduralRoom(true); rebuildDungeonHand();
+    if (g_displayReady) g_ui.setActiveClass(g_gameData.classAt(g_activeClassIdx), g_activeClassIdx, g_gameData.classCount());
     g_ui.setMode(sunkpint::ShellMode::kTavern); applyShellModeHooks(sunkpint::ShellMode::kTavern);
     refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave();
     const uint32_t cost = g_shame.penanceCost();
-    g_ui.openShameModal(greedyKo ? "GREED PENALTY KO!" : rep.headline, rep.summary, cost, g_vault.totalGold() >= cost);
+    const bool showWake = rep.classStruckOut || rep.allClassesFallen;
+    g_ui.openShameModal(greedyKo && !rep.classStruckOut ? "GREED PENALTY KO!" : rep.headline,
+                        rep.summary, cost, g_vault.totalGold() >= cost, showWake);
     if (g_audioReady) g_audio.playTromboneFail();
 }
 
@@ -1073,9 +1145,9 @@ void triggerClassUltimate() {
     const sunkpint::CardCastResult res = sunkpint::CombatEngine::resolveClassUltimate(g_room, g_combatState);
     if (!res.success) return;
 
-    g_vault.addCarriedGold(res.goldEarned);
+    g_vault.addCarriedGold(res.goldEarned); g_tavern.recordGoldEarned(res.goldEarned);
     if (res.apGained > 0U) setDungeonAp(static_cast<uint8_t>(g_currentAp + res.apGained));
-    if (res.kills > 0U) { g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills); refreshTavernDockUi(); scheduleHeroSave(); }
+    if (res.kills > 0U) { g_tavern.recordKill(res.kills); g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills); refreshTavernDockUi(); scheduleHeroSave(); }
 
     g_iso.showPopup(res.focusCol, res.focusRow, "ULTIMATE!", sunkpint::UiColors::kGold);
     g_iso.triggerShake();
@@ -1101,15 +1173,18 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
 
     g_armedCardSlot = -1;
     uint32_t goldGain = res.goldEarned;
-    if (isHappyHourNow()) goldGain = (goldGain * 110U) / 100U;
+    if (isHappyHourNow()) {
+        goldGain = (goldGain * 110U) / 100U;
+        if (g_tavern.hasRenovation(sunkpint::TavernRenoKind::kGildedTap)) goldGain += 15U;
+    }
     if (g_tavern.activeBarBet() != sunkpint::BarBetKind::kNone) goldGain *= 2U;
-    g_vault.addCarriedGold(goldGain);
+    g_vault.addCarriedGold(goldGain); g_tavern.recordGoldEarned(goldGain);
 
     setDungeonAp(static_cast<uint8_t>(g_currentAp - card->apCost + res.apGained));
     g_ui.animateCardPlay(slotIdx, true);
     cycleHandSlot(slotIdx);
 
-    if (res.kills > 0U) { g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills); refreshTavernDockUi(); scheduleHeroSave(); }
+    if (res.kills > 0U) { g_tavern.recordKill(res.kills); g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills); refreshTavernDockUi(); scheduleHeroSave(); }
 
     if (!g_roomClearedRewarded && sunkpint::CombatEngine::isRoomCleared(g_room)) {
         handleRoomClearedAfterAttack();
@@ -1185,10 +1260,7 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
     const int8_t entIdx = sunkpint::IsoRenderer::findEntityAt(g_room, col, row);
 
     if (entIdx == 0) {
-        if (g_combatState.liquidCourage >= 100U) {
-            triggerClassUltimate();
-            return;
-        }
+        if (g_combatState.liquidCourage >= 100U) { triggerClassUltimate(); return; }
         for (uint8_t i = 0; i < sunkpint::kQuickBeltSlots; ++i) {
             const sunkpint::QuickItemKind k = g_vault.consumeQuickItem(i);
             if (k == sunkpint::QuickItemKind::kAlePotion) {
@@ -1238,7 +1310,8 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
             if (g_audioReady) g_audio.playMimicAmbush();
         } else {
             g_room.tiles[row][col] = sunkpint::IsoTileType::kChestOpen;
-            g_vault.addCarriedGold(15U); g_tavern.recordBountyProgress(sunkpint::BountyKind::kOpenChests, 1U);
+            g_vault.addCarriedGold(15U); g_tavern.recordGoldEarned(15U);
+            g_tavern.recordBountyProgress(sunkpint::BountyKind::kOpenChests, 1U);
             if ((makeSeed() % 100U) < 60U) grantProceduralDrop(false);
             if ((makeSeed() % 100U) < 35U && g_runDeckCount < sunkpint::kMaxRunDeckSize) openCardDraftModal();
             refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave();
@@ -1266,7 +1339,7 @@ void onShellEncounterChoice(uint8_t buttonIdx) {
     sunkpint::IsoEntity& hero = g_room.entities[0];
     int32_t nextHp = static_cast<int32_t>(hero.hp) + out.hpDelta;
     hero.hp = static_cast<uint16_t>((nextHp < 1) ? 1 : (nextHp > hero.maxHp ? hero.maxHp : nextHp));
-    if (out.goldDelta > 0) g_vault.addCarriedGold(static_cast<uint32_t>(out.goldDelta));
+    if (out.goldDelta > 0) { g_vault.addCarriedGold(static_cast<uint32_t>(out.goldDelta)); g_tavern.recordGoldEarned(static_cast<uint32_t>(out.goldDelta)); }
     else if (out.goldDelta < 0) g_vault.deductCarriedFlat(static_cast<uint32_t>(-out.goldDelta));
     refreshTopBar(); refreshDungeonHud(); scheduleHeroSave();
     if (g_audioReady) {
@@ -1283,7 +1356,8 @@ void onShellTavernModalAction(uint8_t actionIdx) {
     ++g_tapCount;
     if (g_activeTavernModal == 0) {
         if (actionIdx == 0U && g_tavern.isBountyComplete()) {
-            g_vault.addCarriedGold(g_tavern.claimBountyReward());
+            const uint16_t rew = g_tavern.claimBountyReward();
+            g_vault.addCarriedGold(rew); g_tavern.recordGoldEarned(rew);
             if (g_shame.reduceShameByBounty()) rebuildDungeonHand();
             if (g_audioReady) g_audio.playTestChime();
         } else g_tavern.acceptBounty(actionIdx);
@@ -1298,8 +1372,8 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave(); openTavernScreen(1U);
     } else if (g_activeTavernModal == 2) {
         if (actionIdx == 0U) openBackpackModal();
-        else if (actionIdx == 1U) openGamblingModal();
-        else if (actionIdx == 2U) openMischiefModal();
+        else if (actionIdx == 1U) openMischiefModal();
+        else if (actionIdx == 2U) openRenovationsAndCemeteryModal();
     } else if (g_activeTavernModal == 10) {
         const uint8_t count = g_vault.backpackCount();
         if (count == 0U) {
@@ -1353,7 +1427,7 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         if (actionIdx == 0U && g_tavern.canSpinWheelToday(day) && g_vault.spendGold(sunkpint::kWheelSpinCostG)) {
             g_tavern.setWheelSpinDay(day);
             const sunkpint::WheelOutcome w = sunkpint::TavernHub::spinWheelOfBadDecisions(makeSeed());
-            if (w.goldDelta > 0) g_vault.addCarriedGold(static_cast<uint32_t>(w.goldDelta));
+            if (w.goldDelta > 0) { g_vault.addCarriedGold(static_cast<uint32_t>(w.goldDelta)); g_tavern.recordGoldEarned(static_cast<uint32_t>(w.goldDelta)); }
             else if (w.goldDelta < 0) g_vault.deductCarriedFlat(static_cast<uint32_t>(-w.goldDelta));
             if (w.scrapDelta > 0U) g_vault.setScrap(static_cast<uint16_t>(g_vault.scrap() + w.scrapDelta));
             if (w.grantLoot) grantProceduralDrop(false);
@@ -1361,7 +1435,8 @@ void onShellTavernModalAction(uint8_t actionIdx) {
             if (g_audioReady) g_audio.playTestChime();
         } else if (actionIdx == 1U && g_vault.totalGold() >= sunkpint::kHighLowWagerG) {
             const sunkpint::HighLowResult hl = sunkpint::TavernHub::playHighLowD20(true, makeSeed());
-            if (hl.won) g_vault.addCarriedGold(sunkpint::kHighLowWagerG); else g_vault.spendGold(sunkpint::kHighLowWagerG);
+            if (hl.won) { g_vault.addCarriedGold(sunkpint::kHighLowWagerG); g_tavern.recordGoldEarned(sunkpint::kHighLowWagerG); }
+            else g_vault.spendGold(sunkpint::kHighLowWagerG);
             g_ui.setInspectorText(hl.won ? "HIGH-LOW WIN!" : "HIGH-LOW LOSS", hl.text);
             if (g_audioReady) g_audio.playTone(hl.won ? 820 : 210, 80);
         } else if (actionIdx == 2U) {
@@ -1383,23 +1458,43 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         }
         g_ui.closeTavernModal();
         refreshDungeonHud();
+    } else if (g_activeTavernModal == 18) {
+        if (actionIdx < sunkpint::kRenoOptionCount && g_tavern.purchaseRenovation(actionIdx, g_trophies)) {
+            syncHeroGearStats();
+            setDungeonAp(maxApForActiveClass());
+            refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave();
+            if (g_audioReady) g_audio.playNat20Fanfare();
+        }
+        openRenovationsAndCemeteryModal();
     }
     refreshDiagnosticsPanel();
 }
 
 void onShellShameOpened() {
-    ++g_tapCount; char body[160]; g_shame.formatInspectorSummary(body, sizeof(body));
+    ++g_tapCount; char body[260], cem[120];
+    g_shame.formatInspectorSummary(body, sizeof(body));
+    if (g_shame.cemeteryCount() > 0U) {
+        g_shame.formatCemeterySummary(cem, sizeof(cem));
+        std::snprintf(body + std::strlen(body), sizeof(body) - std::strlen(body), "\nRIP: %s", cem);
+    }
     const uint32_t cost = g_shame.penanceCost();
-    g_ui.openShameModal(g_shame.state().strikes > 0U ? "WALK OF SHAME" : "CLEAN RECORD", body, cost, g_vault.totalGold() >= cost);
+    const bool allDead  = g_shame.areAllClassesDead(g_gameData.classCount());
+    g_ui.openShameModal(allDead ? "ALL FALLEN - WAKE UP" : (g_shame.state().strikes > 0U ? "WALK OF SHAME" : "CLEAN RECORD"),
+                        body, cost, g_vault.totalGold() >= cost, allDead);
 }
 
 void onShellPayPenance() {
     ++g_tapCount;
     const uint32_t cost = g_shame.penanceCost();
     if (cost == 0U || !g_vault.spendGold(cost)) return;
-    g_shame.reset(); g_heroWakeHp = 0U;
+    g_shame.resetRunStrikesOnly(); g_heroWakeHp = 0U;
     setDungeonAp(maxApForActiveClass()); rebuildDungeonHand(); refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave();
     if (g_audioReady) g_audio.playTestChime();
+}
+
+void onShellWakeUpReset() {
+    ++g_tapCount;
+    triggerDreamWakeUpReset();
 }
 
 void onShellDungeonAction() {
@@ -1424,8 +1519,20 @@ void onShellModeChanged(sunkpint::ShellMode newMode) {
 
 void onShellCycleClass() {
     ++g_tapCount; const uint8_t total = g_gameData.classCount(); if (total == 0U) return;
-    g_activeClassIdx = static_cast<uint8_t>((g_activeClassIdx + 1U) % total);
-    syncActiveClassToUi(); scheduleConfigSave(); scheduleHeroSave();
+    if (g_shame.areAllClassesDead(total)) {
+        onShellShameOpened();
+        return;
+    }
+    for (uint8_t step = 1U; step <= total; ++step) {
+        const uint8_t cand = static_cast<uint8_t>((g_activeClassIdx + step) % total);
+        if (!g_shame.isClassDead(cand)) {
+            g_activeClassIdx = cand;
+            syncActiveClassToUi();
+            scheduleConfigSave();
+            scheduleHeroSave();
+            return;
+        }
+    }
 }
 
 void onShellAiGenRequested() {
@@ -1557,7 +1664,7 @@ void handleSerialCommand(char* line) {
         refreshDiagnosticsPanel();
         return;
     }
-    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(*line)))) {
         const char* arg = skipSpaces(line + 4);
         if (*arg == '\0') { g_net.logStatus(); return; }
         const char* sp = std::strchr(arg, ' ');
@@ -1596,6 +1703,7 @@ void handleSerialCommand(char* line) {
         return;
     }
 
+    if (startsWithIgnoreCase(line, "WAKEUP") && line[6] == '\0') { triggerDreamWakeUpReset(); return; }
     if (startsWithIgnoreCase(line, "ULT") && line[3] == '\0')    { g_combatState.liquidCourage = 100U; triggerClassUltimate(); return; }
     if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0') { reloadAllFromFs(true); return; }
     if (startsWithIgnoreCase(line, "DRAFT") && line[5] == '\0')  { openCardDraftModal(); return; }
@@ -1605,7 +1713,7 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "LOOT") && line[4] == '\0')   { grantProceduralDrop(false); refreshTopBar(); return; }
     if (startsWithIgnoreCase(line, "SAVE") && line[4] == '\0')   { saveHeroNow(); return; }
     if (startsWithIgnoreCase(line, "WIPE") && line[4] == '\0')   { sunkpint::SaveManager::wipe(g_storage); syncActiveClassToUi(); return; }
-    Serial.println("[CLI] PORTAL | WIFI <ssid> <pass> | MQTT <host> <port> | ULT | RESEED | DRAFT | GAMBLE | BELT | REST | LOOT | SAVE | WIPE");
+    Serial.println("[CLI] PORTAL | WIFI <ssid> <pass> | MQTT <host> <port> | WAKEUP | ULT | RESEED | DRAFT | GAMBLE | BELT | REST | LOOT | SAVE | WIPE");
 }
 
 void pollSerialCli() {
@@ -1643,7 +1751,7 @@ void setup() {
         cb.onCardPlayed = onShellCardPlayed; cb.onCardDiscarded = onShellCardDiscarded;
         cb.onDungeonAction = onShellDungeonAction; cb.onEncounterChoice = onShellEncounterChoice;
         cb.onTavernSlotOpened = onShellTavernSlotOpened; cb.onTavernModalAction = onShellTavernModalAction;
-        cb.onShameOpened = onShellShameOpened; cb.onPayPenance = onShellPayPenance;
+        cb.onShameOpened = onShellShameOpened; cb.onPayPenance = onShellPayPenance; cb.onWakeUpReset = onShellWakeUpReset;
         cb.onCycleClass = onShellCycleClass; cb.onAiGenRequested = onShellAiGenRequested;
         cb.onHearRumorRequested = onShellHearRumorRequested; cb.onMuteToggled = onShellMuteToggled;
         cb.onAdjustSfxVol = onShellAdjustSfxVol; cb.onAdjustVoiceVol = onShellAdjustVoiceVol;

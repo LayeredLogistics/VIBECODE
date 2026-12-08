@@ -8,7 +8,9 @@ namespace sunkpint {
 namespace {
 
 uint32_t nextRng(uint32_t& s) {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
     return s;
 }
 
@@ -24,6 +26,12 @@ constexpr ShopItemDef kShopItems[kShopItemCount] = {
     {"WHETSTONE",    "+1 permanent delve DMG (max +3).", 25}
 };
 
+constexpr TavernRenoDef kRenovations[kRenoOptionCount] = {
+    {"GILDED TAP",       "+1 Max AP & +15G Happy Hour loot.",    1, (1U << 0)},
+    {"REINFORCED OAK",   "+4 Max HP & sturdy bar framing.",      2, (1U << 1)},
+    {"MEMORIAL LANTERN", "+1 Torch fuel & +1 Boss Trophy.",      3, (1U << 2)}
+};
+
 constexpr WheelOutcome kWheelOutcomes[] = {
     { 35,  0,  0, 0, false, "JACKPOT! Barkeep's tip jar spilled (+35G)!"},
     {  0,  0,  0, 0, true,  "LUCKY SPIN! Won a mystery gear drop!"},
@@ -35,24 +43,40 @@ constexpr WheelOutcome kWheelOutcomes[] = {
 
 }  // namespace
 
-TavernHub::TavernHub() { reset(); }
+TavernHub::TavernHub() {
+    reset();
+}
 
 void TavernHub::reset() {
     activeBounty_  = -1;
-    bountyProg_    = 0;
-    forgeBonusDmg_ = 0;
-    barTabDebt_    = 0;
+    bountyProg_    = 0U;
+    forgeBonusDmg_ = 0U;
+    renoMask_      = 0U;
+    stats_         = CampaignStats{};
+    barTabDebt_    = 0U;
     activeFlight_  = DrinkFlight::kNone;
     activeBarBet_  = BarBetKind::kNone;
-    wheelSpinDay_  = 0;
-    gossipCount_   = 0;
-    gossipHead_    = 0;
+    wheelSpinDay_  = 0UL;
+    gossipCount_   = 0U;
+    gossipHead_    = 0U;
     addGossip("Barkeep: 'Cellar rats stole my good tap handle again.'");
     addGossip("Rumor: 'Golden Ale Stops let you haul loot back safely.'");
 }
 
+void TavernHub::resetRunStateKeepCampaign() {
+    activeBounty_  = -1;
+    bountyProg_    = 0U;
+    forgeBonusDmg_ = 0U;
+    barTabDebt_    = 0U;
+    activeFlight_  = DrinkFlight::kNone;
+    activeBarBet_  = BarBetKind::kNone;
+    addGossip("You wake up with a mug of lukewarm water. Was it a dream?");
+}
+
 void TavernHub::restoreState(int8_t activeBounty, uint8_t bountyProgress, uint8_t forgeBonusDmg) {
-    activeBounty_  = (activeBounty >= 0 && activeBounty < static_cast<int8_t>(kBountyOptionCount)) ? activeBounty : -1;
+    activeBounty_  = (activeBounty >= 0 && activeBounty < static_cast<int8_t>(kBountyOptionCount))
+                         ? activeBounty
+                         : static_cast<int8_t>(-1);
     bountyProg_    = (activeBounty_ >= 0) ? bountyProgress : 0U;
     forgeBonusDmg_ = (forgeBonusDmg > 3U) ? 3U : forgeBonusDmg;
 }
@@ -80,7 +104,10 @@ bool TavernHub::recordBountyProgress(BountyKind kind, uint8_t amount) {
     if (def.kind != kind || bountyProg_ >= def.target) return false;
     const uint16_t next = static_cast<uint16_t>(bountyProg_) + amount;
     bountyProg_ = (next >= def.target) ? def.target : static_cast<uint8_t>(next);
-    if (bountyProg_ >= def.target) { addGossip("Bounty ready to claim: %s!", def.title); return true; }
+    if (bountyProg_ >= def.target) {
+        addGossip("Bounty ready to claim: %s!", def.title);
+        return true;
+    }
     return false;
 }
 
@@ -89,17 +116,26 @@ uint16_t TavernHub::claimBountyReward() {
     const BountyDef& def = kBounties[activeBounty_];
     const uint16_t gold  = def.rewardGold;
     addGossip("Claimed %s bounty (+%uG)!", def.title, static_cast<unsigned>(gold));
-    activeBounty_ = -1; bountyProg_ = 0U;
+    activeBounty_ = -1;
+    bountyProg_   = 0U;
     return gold;
 }
 
 void TavernHub::formatBountyDockSub(char* buf, size_t bufSize) const {
     if (buf == nullptr || bufSize == 0U) return;
-    if (!hasActiveBounty()) { std::snprintf(buf, bufSize, "Pick a Contract"); return; }
+    if (!hasActiveBounty()) {
+        std::snprintf(buf, bufSize, "Pick a Contract");
+        return;
+    }
     const BountyDef& def = kBounties[activeBounty_];
-    if (bountyProg_ >= def.target) std::snprintf(buf, bufSize, "CLAIM +%uG!", static_cast<unsigned>(def.rewardGold));
-    else std::snprintf(buf, bufSize, "%u/%u (%uG)", static_cast<unsigned>(bountyProg_),
-                       static_cast<unsigned>(def.target), static_cast<unsigned>(def.rewardGold));
+    if (bountyProg_ >= def.target) {
+        std::snprintf(buf, bufSize, "CLAIM +%uG!", static_cast<unsigned>(def.rewardGold));
+    } else {
+        std::snprintf(buf, bufSize, "%u/%u (%uG)",
+                      static_cast<unsigned>(bountyProg_),
+                      static_cast<unsigned>(def.target),
+                      static_cast<unsigned>(def.rewardGold));
+    }
 }
 
 const char* TavernHub::bountyDockBadge() const {
@@ -130,7 +166,7 @@ const ShopItemDef& TavernHub::shopItemDef(uint8_t idx) { return kShopItems[(idx 
 
 uint32_t TavernHub::shopItemPrice(uint8_t idx, uint8_t surchargePct, bool happyHour) {
     uint32_t base = shopItemDef(idx).baseCost;
-    if (happyHour && idx == 0U) base = (base + 1U) / 2U;  // Half-price Stew during Happy Hour
+    if (happyHour && idx == 0U) base = (base + 1U) / 2U;
     return base + (base * surchargePct + 50U) / 100U;
 }
 
@@ -152,6 +188,100 @@ void TavernHub::formatShopBody(char* buf, size_t bufSize, uint8_t surchargePct, 
                   kShopItems[2].label, static_cast<unsigned long>(shopItemPrice(2, surchargePct, happyHour)), kShopItems[2].desc);
 }
 
+const TavernRenoDef& TavernHub::renoDef(uint8_t idx) {
+    return kRenovations[(idx < kRenoOptionCount) ? idx : 0U];
+}
+
+uint8_t TavernHub::renovationMask() const { return renoMask_; }
+void    TavernHub::setRenovationMask(uint8_t mask) { renoMask_ = mask & 0x07U; }
+
+bool TavernHub::hasRenovation(TavernRenoKind reno) const {
+    const uint8_t bit = static_cast<uint8_t>(1U << static_cast<uint8_t>(reno));
+    return (renoMask_ & bit) != 0U;
+}
+
+bool TavernHub::purchaseRenovation(uint8_t idx, uint16_t& inOutTrophies) {
+    if (idx >= kRenoOptionCount) return false;
+    const TavernRenoDef& def = kRenovations[idx];
+    if ((renoMask_ & def.maskBit) != 0U) return false;
+    if (inOutTrophies < def.trophyCost) return false;
+
+    inOutTrophies = static_cast<uint16_t>(inOutTrophies - def.trophyCost);
+    renoMask_ |= def.maskBit;
+    addGossip("Tavern renovated: %s (-%u Trophy)!", def.title, static_cast<unsigned>(def.trophyCost));
+    return true;
+}
+
+uint8_t TavernHub::renoBonusAp() const {
+    return hasRenovation(TavernRenoKind::kGildedTap) ? 1U : 0U;
+}
+
+uint8_t TavernHub::renoBonusHp() const {
+    return hasRenovation(TavernRenoKind::kReinforcedOak) ? 4U : 0U;
+}
+
+uint8_t TavernHub::renoBonusTorch() const {
+    return hasRenovation(TavernRenoKind::kMemorialLanterns) ? 1U : 0U;
+}
+
+uint8_t TavernHub::renoBonusBossTrophies() const {
+    return hasRenovation(TavernRenoKind::kMemorialLanterns) ? 1U : 0U;
+}
+
+void TavernHub::formatRenovationsBody(char* buf, size_t bufSize, uint16_t trophies) const {
+    if (buf == nullptr || bufSize == 0U) return;
+    std::snprintf(buf, bufSize,
+                  "Trophies Available: %u\n"
+                  "1) %s [%uT]: %s (%s)\n"
+                  "2) %s [%uT]: %s (%s)\n"
+                  "3) %s [%uT]: %s (%s)",
+                  static_cast<unsigned>(trophies),
+                  kRenovations[0].title, static_cast<unsigned>(kRenovations[0].trophyCost),
+                  kRenovations[0].desc, (renoMask_ & kRenovations[0].maskBit) ? "BUILT" : "OPEN",
+                  kRenovations[1].title, static_cast<unsigned>(kRenovations[1].trophyCost),
+                  kRenovations[1].desc, (renoMask_ & kRenovations[1].maskBit) ? "BUILT" : "OPEN",
+                  kRenovations[2].title, static_cast<unsigned>(kRenovations[2].trophyCost),
+                  kRenovations[2].desc, (renoMask_ & kRenovations[2].maskBit) ? "BUILT" : "OPEN");
+}
+
+const CampaignStats& TavernHub::stats() const { return stats_; }
+void TavernHub::setStats(const CampaignStats& st) { stats_ = st; }
+
+void TavernHub::recordRunStarted() {
+    if (stats_.totalRuns < 65535U) ++stats_.totalRuns;
+}
+
+void TavernHub::recordKill(uint8_t count) {
+    const uint32_t next = static_cast<uint32_t>(stats_.totalKills) + count;
+    stats_.totalKills = (next > 65535UL) ? 65535U : static_cast<uint16_t>(next);
+}
+
+void TavernHub::recordBossKill(uint8_t count) {
+    const uint32_t next = static_cast<uint32_t>(stats_.totalBosses) + count;
+    stats_.totalBosses = (next > 65535UL) ? 65535U : static_cast<uint16_t>(next);
+}
+
+void TavernHub::recordGoldEarned(uint32_t gold) {
+    stats_.totalGoldEarned += gold;
+}
+
+void TavernHub::recordDreamReset() {
+    if (stats_.dreamResets < 65535U) ++stats_.dreamResets;
+}
+
+void TavernHub::formatCampaignStats(char* buf, size_t bufSize, uint16_t trophies) const {
+    if (buf == nullptr || bufSize == 0U) return;
+    std::snprintf(buf, bufSize,
+                  "Runs: %u | Kills: %u | Bosses: %u\n"
+                  "Gold Earned: %luG | Trophies: %u | Wake-Ups: %u",
+                  static_cast<unsigned>(stats_.totalRuns),
+                  static_cast<unsigned>(stats_.totalKills),
+                  static_cast<unsigned>(stats_.totalBosses),
+                  static_cast<unsigned long>(stats_.totalGoldEarned),
+                  static_cast<unsigned>(trophies),
+                  static_cast<unsigned>(stats_.dreamResets));
+}
+
 uint16_t TavernHub::barTabDebt() const { return barTabDebt_; }
 void     TavernHub::setBarTabDebt(uint16_t debt) { barTabDebt_ = debt; }
 
@@ -171,7 +301,7 @@ uint16_t TavernHub::payBarTab(uint16_t amount) {
 
 void TavernHub::accrueBarTabInterest() {
     if (barTabDebt_ == 0U) return;
-    const uint16_t interest = static_cast<uint16_t>((barTabDebt_ + 9U) / 10U);  // +10% per floor
+    const uint16_t interest = static_cast<uint16_t>((barTabDebt_ + 9U) / 10U);
     barTabDebt_ = static_cast<uint16_t>(barTabDebt_ + interest);
     addGossip("Bar Tab interest accrued! Debt now %uG.", static_cast<unsigned>(barTabDebt_));
 }
@@ -242,8 +372,8 @@ uint8_t TavernHub::gossipCount() const { return gossipCount_; }
 void TavernHub::formatGossipBody(char* buf, size_t bufSize) const {
     if (buf == nullptr || bufSize == 0U) return;
     buf[0] = '\0';
-    size_t pos = 0;
-    for (uint8_t i = 0; i < gossipCount_; ++i) {
+    size_t pos = 0U;
+    for (uint8_t i = 0U; i < gossipCount_; ++i) {
         const uint8_t idx = static_cast<uint8_t>((gossipHead_ + kGossipMaxEntries - 1U - i) % kGossipMaxEntries);
         const int written = std::snprintf(buf + pos, bufSize - pos, "%s- %s", (i == 0U) ? "" : "\n", gossip_[idx]);
         if (written <= 0 || static_cast<size_t>(written) >= (bufSize - pos)) break;

@@ -15,7 +15,7 @@ namespace {
 
 constexpr const char* kSaveDirPath     = "/saves";
 constexpr const char* kHeroSavePath    = "/saves/hero_save.json";
-constexpr size_t      kSaveJsonBufSize = 20480;
+constexpr size_t      kSaveJsonBufSize = 24576;
 
 struct PsramJsonAllocator : ArduinoJson::Allocator {
     void* allocate(size_t size) override {
@@ -104,6 +104,30 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
     doc["bet"] = static_cast<uint8_t>(snap.activeBarBet);
     doc["whl"] = snap.wheelSpinDay;
 
+    // Goal 8.5 fields
+    doc["dcm"]  = snap.deadClassMask;
+    doc["reno"] = snap.renovationMask;
+
+    JsonObject stObj = doc["stats"].to<JsonObject>();
+    stObj["runs"]  = snap.stats.totalRuns;
+    stObj["kills"] = snap.stats.totalKills;
+    stObj["boss"]  = snap.stats.totalBosses;
+    stObj["gold"]  = snap.stats.totalGoldEarned;
+    stObj["wakes"] = snap.stats.dreamResets;
+
+    JsonArray cemArr = doc["cem"].to<JsonArray>();
+    for (uint8_t i = 0; i < snap.cemeteryCount && i < kCemeteryMaxEntries; ++i) {
+        const TombstoneEntry& e = snap.cemetery[i];
+        if (!e.used) continue;
+        JsonObject eo = cemArr.add<JsonObject>();
+        eo["ci"] = e.classIdx;
+        eo["fl"] = e.floorReached;
+        eo["sk"] = e.strikesAtFall;
+        eo["gk"] = e.greedKo;
+        eo["cn"] = e.className;
+        eo["ep"] = e.epitaph;
+    }
+
     JsonArray qb = doc["qb"].to<JsonArray>();
     for (uint8_t i = 0; i < kQuickBeltSlots; ++i) qb.add(static_cast<uint8_t>(snap.quickBelt[i]));
 
@@ -150,10 +174,10 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
         ok = storage.writeTextFileAtomic(kHeroSavePath, buf, written);
     }
     std::free(buf);
-    Serial.printf("[SAVE] Atomic save %s (%u B): cls=%s deck=%u scrap=%u tab=%uG\n",
+    Serial.printf("[SAVE] Atomic save %s (%u B): cls=%s deadMask=0x%04X reno=0x%02X cem=%u\n",
                   ok ? "OK" : "FAIL", static_cast<unsigned>(written), snap.classId,
-                  static_cast<unsigned>(snap.runDeckCount), static_cast<unsigned>(snap.scrap),
-                  static_cast<unsigned>(snap.barTabDebt));
+                  static_cast<unsigned>(snap.deadClassMask), static_cast<unsigned>(snap.renovationMask),
+                  static_cast<unsigned>(snap.cemeteryCount));
     return ok;
 }
 
@@ -203,6 +227,32 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
     outSnap.activeFlight = static_cast<DrinkFlight>(doc["flt"] | 0);
     outSnap.activeBarBet = static_cast<BarBetKind>(doc["bet"] | 0);
     outSnap.wheelSpinDay = doc["whl"] | 0UL;
+
+    outSnap.deadClassMask  = doc["dcm"]  | 0;
+    outSnap.renovationMask = doc["reno"] | 0;
+
+    JsonObjectConst stObj = doc["stats"];
+    if (!stObj.isNull()) {
+        outSnap.stats.totalRuns       = stObj["runs"]  | 0;
+        outSnap.stats.totalKills      = stObj["kills"] | 0;
+        outSnap.stats.totalBosses     = stObj["boss"]  | 0;
+        outSnap.stats.totalGoldEarned = stObj["gold"]  | 0UL;
+        outSnap.stats.dreamResets     = stObj["wakes"] | 0;
+    }
+
+    for (JsonObjectConst eo : doc["cem"].as<JsonArrayConst>()) {
+        if (outSnap.cemeteryCount >= kCemeteryMaxEntries) break;
+        const char* ep = eo["ep"] | "";
+        if (ep[0] == '\0') continue;
+        TombstoneEntry& entry = outSnap.cemetery[outSnap.cemeteryCount++];
+        entry.used          = true;
+        entry.classIdx      = eo["ci"] | 0;
+        entry.floorReached  = eo["fl"] | 1;
+        entry.strikesAtFall = eo["sk"] | kMaxStrikeOutCount;
+        entry.greedKo       = eo["gk"] | false;
+        std::snprintf(entry.className, sizeof(entry.className), "%s", eo["cn"] | "Hero");
+        std::snprintf(entry.epitaph, sizeof(entry.epitaph), "%s", ep);
+    }
 
     uint8_t qi = 0;
     for (JsonVariantConst v : doc["qb"].as<JsonArrayConst>()) {

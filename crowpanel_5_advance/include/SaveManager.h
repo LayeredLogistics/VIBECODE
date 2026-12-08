@@ -49,6 +49,13 @@ struct HeroSaveSnapshot {
     uint8_t       runDeckCount    = 0;
     char          runDeckIds[kMaxRunDeckSize][24]{};
 
+    // Goal 8.5: Strike-Out Permadeath, Tavern Renovations, Cemetery & Campaign Stats
+    uint16_t       deadClassMask  = 0;
+    uint8_t        renovationMask = 0;
+    CampaignStats  stats{};
+    uint8_t        cemeteryCount  = 0;
+    TombstoneEntry cemetery[kCemeteryMaxEntries]{};
+
     WalkOfShameState shame{};
 
     GearItem equipped[kEquipSlotCount]{};

@@ -28,6 +28,7 @@ struct ShellCallbacks {
     void (*onTavernModalAction)(uint8_t actionIdx)            = nullptr;
     void (*onShameOpened)()                                   = nullptr;
     void (*onPayPenance)()                                    = nullptr;
+    void (*onWakeUpReset)()                                   = nullptr;
     void (*onCycleClass)()                                    = nullptr;
     void (*onAiGenRequested)()                                = nullptr;
     void (*onHearRumorRequested)()                            = nullptr;
@@ -143,7 +144,8 @@ public:
     void openShameModal(const char* headline,
                         const char* body,
                         uint32_t penanceCost,
-                        bool canAfford);
+                        bool canAfford,
+                        bool showWakeUp = false);
     void closeShameModal();
     bool isShameModalOpen() const;
 
@@ -190,6 +192,7 @@ private:
     static void onTavernActionEvent(lv_event_t* e);
     static void onTavernCloseEvent(lv_event_t* e);
     static void onShamePayEvent(lv_event_t* e);
+    static void onShameWakeEvent(lv_event_t* e);
     static void onShameCloseEvent(lv_event_t* e);
 
     ShellCallbacks cb_{};
@@ -199,6 +202,7 @@ private:
     int8_t         modalSlot_      = -1;
     bool           modalPlayable_  = false;
     bool           shameCanAfford_ = false;
+    bool           shameWakeOk_    = false;
     bool           tavernBtnOk_[3] = {false, false, false};
     bool           initialized_    = false;
 
@@ -212,7 +216,7 @@ private:
     char     bountyBadge_[12]     = "OPEN";
     char     gossipSub_[28]       = "Rumors & Recaps";
     uint8_t  shameStrikes_        = 0;
-    char     shameSub_[28]        = "Strikes: 0";
+    char     shameSub_[28]        = "Strikes: 0/4";
     char     shameBadge_[12]      = "CLEAN";
     char     shameInspect_[160]   = "No active Hangover, Dunce Cap, or Soul-Debt penalties.";
 
@@ -289,6 +293,8 @@ private:
     lv_obj_t* lblShameBody_      = nullptr;
     lv_obj_t* btnShamePay_       = nullptr;
     lv_obj_t* lblShamePay_       = nullptr;
+    lv_obj_t* btnShameWake_      = nullptr;
+    lv_obj_t* btnShameClose_     = nullptr;
 };
 
 }  // namespace sunkpint

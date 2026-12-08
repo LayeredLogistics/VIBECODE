@@ -31,7 +31,7 @@ constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
     {"TAVERN GOSSIP", "Rumors & Recaps", "LORE", "LOG",
      "Tap again to read recent cellar kills, d20 rolls, and tavern banter.",
      RarityTier::kRare, UiColors::kArcane},
-    {"WALK OF SHAME", "Strikes: 0", "CURSE", "CLEAN",
+    {"WALK OF SHAME", "Strikes: 0/4", "CURSE", "CLEAN",
      "No active Hangover, Dunce Cap, or Soul-Debt penalties.",
      RarityTier::kCommon, UiColors::kBorderIron}
 };
@@ -435,22 +435,37 @@ bool UiShell::isTavernModalOpen() const {
     return initialized_ && tavernBackdrop_ != nullptr && !lv_obj_has_flag(tavernBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
-void UiShell::openShameModal(const char* headline, const char* body, uint32_t penanceCost, bool canAfford) {
+void UiShell::openShameModal(const char* headline, const char* body, uint32_t penanceCost,
+                             bool canAfford, bool showWakeUp) {
     if (!initialized_ || shameBackdrop_ == nullptr) return;
     closeCardModal(); closeEncounterModal(); closeTavernModal(); openDiagnostics(false);
 
     shameCanAfford_ = (penanceCost > 0U) && canAfford;
+    shameWakeOk_    = showWakeUp;
     lv_label_set_text(lblShameTitle_, (headline != nullptr) ? headline : "WALK OF SHAME");
     lv_label_set_text(lblShameBody_, (body != nullptr) ? body : "");
 
-    if (penanceCost > 0U) {
+    if (penanceCost > 0U && !showWakeUp) {
         lv_label_set_text_fmt(lblShamePay_, "PAY BAIL (%luG)", static_cast<unsigned long>(penanceCost));
         lv_obj_set_style_opa(btnShamePay_, shameCanAfford_ ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
         if (shameCanAfford_) lv_obj_add_flag(btnShamePay_, LV_OBJ_FLAG_CLICKABLE);
         else lv_obj_clear_flag(btnShamePay_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(btnShamePay_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(btnShameWake_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(btnShameClose_, 308, 202);
+        lv_obj_set_size(btnShameClose_, 276, 60);
+    } else if (showWakeUp) {
+        lv_obj_add_flag(btnShamePay_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(btnShameWake_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(btnShameWake_, 0, 202);
+        lv_obj_set_size(btnShameWake_, 276, 60);
+        lv_obj_set_pos(btnShameClose_, 308, 202);
+        lv_obj_set_size(btnShameClose_, 276, 60);
     } else {
         lv_obj_add_flag(btnShamePay_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(btnShameWake_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(btnShameClose_, 154, 202);
+        lv_obj_set_size(btnShameClose_, 276, 60);
     }
 
     lv_obj_clear_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
@@ -459,6 +474,7 @@ void UiShell::openShameModal(const char* headline, const char* body, uint32_t pe
 
 void UiShell::closeShameModal() {
     shameCanAfford_ = false;
+    shameWakeOk_    = false;
     if (initialized_ && shameBackdrop_ != nullptr) lv_obj_add_flag(shameBackdrop_, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -531,7 +547,7 @@ void UiShell::buildDungeonHud() {
 
     lblHudToastBody_ = makeLabel(hudToastPill_, UiTheme::fontSmall(), UiColors::kTextParchment, "");
     lv_obj_set_pos(lblHudToastBody_, 0, 18);
-    lv_obj_set_size(lblHudToastBody_, 234, 36);
+    lv_obj_set_size(hudToastPill_, 234, 36);
     lv_label_set_long_mode(lblHudToastBody_, LV_LABEL_LONG_WRAP);
 
     btnDungeonAction_ = makeActionBtn(stage_, 0, 0, 128, 56, UiTheme::btnSlateStyle(), "END TURN", &lblDungeonAction_);
@@ -676,12 +692,18 @@ void UiShell::buildShameModal(lv_obj_t* scr) {
 
     lblShameTitle_ = makeLabel(box, UiTheme::fontLarge(), UiColors::kCrimson, "WALK OF SHAME");
     lblShameBody_  = makeLabel(box, UiTheme::fontMedium(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblShameBody_, 0, 48); lv_obj_set_size(lblShameBody_, 584, 140);
+    lv_obj_set_pos(lblShameBody_, 0, 44); lv_obj_set_size(lblShameBody_, 584, 146);
     lv_label_set_long_mode(lblShameBody_, LV_LABEL_LONG_WRAP);
 
     btnShamePay_ = makeActionBtn(box, 0, 202, 276, 60, UiTheme::btnBrassStyle(), "PAY BAIL", &lblShamePay_);
     lv_obj_add_event_cb(btnShamePay_, onShamePayEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 308, 202, 276, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr), onShameCloseEvent, LV_EVENT_CLICKED, this);
+
+    btnShameWake_ = makeActionBtn(box, 0, 202, 276, 60, UiTheme::btnBrassStyle(), "WAKE UP (RESET)", nullptr);
+    lv_obj_add_event_cb(btnShameWake_, onShameWakeEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_flag(btnShameWake_, LV_OBJ_FLAG_HIDDEN);
+
+    btnShameClose_ = makeActionBtn(box, 308, 202, 276, 60, UiTheme::btnSlateStyle(), "CLOSE", nullptr);
+    lv_obj_add_event_cb(btnShameClose_, onShameCloseEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::applyModeVisuals() {
@@ -904,6 +926,13 @@ void UiShell::onShamePayEvent(lv_event_t* e) {
     if (!s || !s->shameCanAfford_) return;
     s->closeShameModal();
     if (s->cb_.onPayPenance) s->cb_.onPayPenance();
+}
+
+void UiShell::onShameWakeEvent(lv_event_t* e) {
+    auto* s = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (!s || !s->shameWakeOk_) return;
+    s->closeShameModal();
+    if (s->cb_.onWakeUpReset) s->cb_.onWakeUpReset();
 }
 
 }  // namespace sunkpint
