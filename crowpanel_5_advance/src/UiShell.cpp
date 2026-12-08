@@ -4,12 +4,17 @@
 #include "UiTheme.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 namespace sunkpint {
 
 static_assert(kDockSlotCount == kStarterDeckSize, "Dock slots must match starter hand size");
 
 namespace {
+
+constexpr lv_coord_t kDragDeadbandPx = 14;
+constexpr lv_coord_t kMaxCarouselPx  = 56;
+constexpr lv_coord_t kStepShiftStep  = 28;
 
 struct TavernSlotPreset {
     const char* title;
@@ -35,6 +40,12 @@ constexpr TavernSlotPreset kTavernSlots[kDockSlotCount] = {
      "No active Hangover, Dunce Cap, or Debt.",
      RarityTier::kCommon, UiColors::kBorderIron}
 };
+
+lv_coord_t clampCarousel(lv_coord_t v) {
+    if (v > kMaxCarouselPx) return kMaxCarouselPx;
+    if (v < -kMaxCarouselPx) return -kMaxCarouselPx;
+    return v;
+}
 
 lv_obj_t* makeStaticBox(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
                         lv_coord_t w, lv_coord_t h, lv_style_t* style) {
@@ -132,6 +143,7 @@ void UiShell::setMode(ShellMode mode) {
     closeShameModal();
     mode_         = mode;
     selectedSlot_ = -1;
+    applyCarouselOffset(0, false);
     applyModeVisuals();
 }
 
@@ -152,6 +164,7 @@ void UiShell::setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t
     if (initialized_ && mode_ == ShellMode::kDungeon) {
         closeCardModal();
         selectedSlot_ = -1;
+        applyCarouselOffset(0, true);
         refreshDockCards();
     }
 }
@@ -235,8 +248,17 @@ void UiShell::stepDockSelection(int8_t delta) {
     cur = (cur + static_cast<int32_t>(delta)) % count;
     if (cur < 0) cur += count;
     const uint8_t nextIdx = static_cast<uint8_t>(cur);
+    const lv_coord_t targetOff = clampCarousel(static_cast<lv_coord_t>(-static_cast<int32_t>(nextIdx) * kStepShiftStep + kStepShiftStep));
+    applyCarouselOffset(targetOff, true);
     selectDockSlot(nextIdx);
     if (cb_.onDockSlotTapped != nullptr) cb_.onDockSlotTapped(mode_, nextIdx);
+}
+
+void UiShell::applyCarouselOffset(lv_coord_t offsetX, bool animate) {
+    carouselOffX_ = clampCarousel(offsetX);
+    for (uint8_t i = 0; i < kDockSlotCount; ++i) {
+        dockCards_[i].setCarouselShift(carouselOffX_, animate);
+    }
 }
 
 void UiShell::updateTopBar(const TopBarState& state) {
@@ -594,6 +616,11 @@ void UiShell::buildRightPanel(lv_obj_t* scr) {
 void UiShell::buildBottomDock(lv_obj_t* scr) {
     bottomDock_ = makeStaticBox(scr, 0, UiLayout::kTopBarH + UiLayout::kStageH, UiLayout::kScreenW, UiLayout::kBottomDockH, UiTheme::bottomDockStyle());
     lv_obj_add_flag(bottomDock_, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_flag(bottomDock_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(bottomDock_, onDockPointerEvent, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(bottomDock_, onDockPointerEvent, LV_EVENT_PRESSING, this);
+    lv_obj_add_event_cb(bottomDock_, onDockPointerEvent, LV_EVENT_RELEASED, this);
+    lv_obj_add_event_cb(bottomDock_, onDockPointerEvent, LV_EVENT_PRESS_LOST, this);
     lv_obj_add_event_cb(bottomDock_, onDockGestureEvent, LV_EVENT_GESTURE, this);
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
         const lv_coord_t x = UiLayout::kCardGap + static_cast<lv_coord_t>(i) * (UiLayout::kCardW + UiLayout::kCardGap);
@@ -774,7 +801,7 @@ void UiShell::applyModeVisuals() {
         } else {
             lv_obj_clear_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
             lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
-            lv_label_set_text(lblStageSub_, "Tavern Hub  |  Swipe or double-tap dock cards");
+            lv_label_set_text(lblStageSub_, "Tavern Hub  |  Drag dock to slide cards");
             lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
             setInspectorText("TAVERN HUB", "Cycle classes, summon AI, or delve.");
         }
@@ -829,6 +856,7 @@ void UiShell::refreshDockCards() {
             dockCards_[i].bindCard(dungeonHand_[i], availableAp_);
             dockCards_[i].playDrawAnimation();
         }
+        dockCards_[i].setCarouselShift(carouselOffX_, false);
     }
 }
 
@@ -853,6 +881,10 @@ void UiShell::selectDockSlot(uint8_t idx) {
 }
 
 void UiShell::handleDockTap(uint8_t slotIdx) {
+    if (suppressTap_) {
+        suppressTap_ = false;
+        return;
+    }
     if (slotIdx >= kDockSlotCount) return;
     if (mode_ == ShellMode::kDungeon && selectedSlot_ == static_cast<int8_t>(slotIdx) && dungeonHand_[slotIdx] != nullptr) {
         openCardModal(slotIdx);
@@ -866,9 +898,45 @@ void UiShell::handleDockTap(uint8_t slotIdx) {
     if (cb_.onDockSlotTapped != nullptr) cb_.onDockSlotTapped(mode_, slotIdx);
 }
 
+void UiShell::handleDockPointerEvent(lv_event_t* e) {
+    lv_indev_t* indev = lv_indev_get_act();
+    if (indev == nullptr) return;
+    const lv_event_code_t code = lv_event_get_code(e);
+    lv_point_t pt{};
+    lv_indev_get_point(indev, &pt);
+
+    if (code == LV_EVENT_PRESSED) {
+        dockDragging_  = true;
+        suppressTap_   = false;
+        dragStartX_    = pt.x;
+        dragStartOffX_ = carouselOffX_;
+    } else if (code == LV_EVENT_PRESSING && dockDragging_) {
+        const lv_coord_t dx = pt.x - dragStartX_;
+        if (std::abs(dx) >= kDragDeadbandPx) {
+            suppressTap_ = true;
+            applyCarouselOffset(dragStartOffX_ + dx, false);
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (dockDragging_) {
+            const lv_coord_t dx = pt.x - dragStartX_;
+            dockDragging_ = false;
+            if (std::abs(dx) >= kDragDeadbandPx) {
+                stepDockSelection((dx < 0) ? 1 : -1);
+            } else {
+                applyCarouselOffset(carouselOffX_, true);
+            }
+        }
+    }
+}
+
 void UiShell::onDockCardTapped(uint8_t slotIdx, void* userData) {
     auto* self = static_cast<UiShell*>(userData);
     if (self != nullptr) self->handleDockTap(slotIdx);
+}
+
+void UiShell::onDockPointerEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self != nullptr) self->handleDockPointerEvent(e);
 }
 
 void UiShell::onDockGestureEvent(lv_event_t* e) {
@@ -877,8 +945,8 @@ void UiShell::onDockGestureEvent(lv_event_t* e) {
     lv_indev_t* indev = lv_indev_get_act();
     if (indev == nullptr) return;
     const lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_LEFT) self->stepDockSelection(1);
-    else if (dir == LV_DIR_RIGHT) self->stepDockSelection(-1);
+    if (dir == LV_DIR_LEFT) { self->suppressTap_ = true; self->stepDockSelection(1); }
+    else if (dir == LV_DIR_RIGHT) { self->suppressTap_ = true; self->stepDockSelection(-1); }
 }
 
 void UiShell::onModeBtnEvent(lv_event_t* e) {

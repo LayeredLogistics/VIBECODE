@@ -7,12 +7,13 @@ namespace sunkpint {
 namespace {
 
 constexpr lv_coord_t kInnerW         = UiLayout::kCardW - 16;
-constexpr int32_t    kLiftOffsetY    = -10;
+constexpr int32_t    kLiftOffsetY    = -12;
 constexpr int32_t    kCastOffsetY    = -68;
 constexpr int32_t    kDiscardOffsetY = 52;
 constexpr int32_t    kDrawStartY     = 34;
 
 constexpr uint32_t   kLiftAnimMs     = 140;
+constexpr uint32_t   kShiftAnimMs    = 170;
 constexpr uint32_t   kCastAnimMs     = 220;
 constexpr uint32_t   kDiscardAnimMs  = 200;
 constexpr uint32_t   kDrawAnimMs     = 210;
@@ -31,6 +32,8 @@ CardWidget::CardWidget()
       lblBadge_(nullptr),
       onTap_(nullptr),
       userData_(nullptr),
+      baseX_(0),
+      shiftX_(0),
       slotIndex_(0),
       rarity_(RarityTier::kCommon),
       selected_(false),
@@ -50,6 +53,8 @@ bool CardWidget::create(lv_obj_t* parent,
     if (parent == nullptr) return false;
 
     slotIndex_ = slotIndex;
+    baseX_     = x;
+    shiftX_    = 0;
     onTap_     = onTap;
     userData_  = userData;
 
@@ -59,7 +64,7 @@ bool CardWidget::create(lv_obj_t* parent,
     lv_obj_add_style(root_, UiTheme::cardSelectedStyle(), LV_STATE_CHECKED);
     lv_obj_add_style(root_, UiTheme::btnPressedStyle(), LV_STATE_PRESSED);
     lv_obj_set_style_pad_all(root_, 6, LV_PART_MAIN);
-    lv_obj_set_pos(root_, x, y);
+    lv_obj_set_pos(root_, baseX_, y);
     lv_obj_set_size(root_, UiLayout::kCardW, UiLayout::kCardH);
     lv_obj_clear_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(root_, onClicked, LV_EVENT_CLICKED, this);
@@ -176,6 +181,21 @@ void CardWidget::setEmpty() {
     applyVisuals(spec);
 }
 
+void CardWidget::setCarouselShift(lv_coord_t shiftX, bool animate) {
+    if (root_ == nullptr) return;
+    shiftX_ = shiftX;
+    const int32_t targetX = static_cast<int32_t>(baseX_ + shiftX_);
+    if (animate) {
+        const int32_t curX = static_cast<int32_t>(lv_obj_get_x(root_));
+        startShiftXAnim(curX, targetX, kShiftAnimMs);
+    } else {
+        lv_anim_del(this, execPosX);
+        lv_obj_set_x(root_, static_cast<lv_coord_t>(targetX));
+    }
+}
+
+lv_coord_t CardWidget::baseX() const { return baseX_; }
+
 void CardWidget::setSelected(bool selected, bool animate) {
     if (root_ == nullptr) return;
     selected_ = selected;
@@ -186,7 +206,7 @@ void CardWidget::setSelected(bool selected, bool animate) {
     const int32_t targetY = selected_ ? kLiftOffsetY : 0;
     if (animate) {
         const int32_t curY = lv_obj_get_style_translate_y(root_, LV_PART_MAIN);
-        startTranslateAnim(curY, targetY, kLiftAnimMs, false);
+        startTranslateYAnim(curY, targetY, kLiftAnimMs, false);
     } else {
         lv_anim_del(this, execTranslateY);
         lv_obj_set_style_translate_y(root_, static_cast<lv_coord_t>(targetY), LV_PART_MAIN);
@@ -213,7 +233,7 @@ void CardWidget::playCastAnimation(bool autoRedraw) {
     updateBorderAndGlow();
     stopAnimations();
     pendingRedraw_ = autoRedraw;
-    startTranslateAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kCastOffsetY, kCastAnimMs, autoRedraw);
+    startTranslateYAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kCastOffsetY, kCastAnimMs, autoRedraw);
     startOpacityAnim(LV_OPA_COVER, LV_OPA_TRANSP, kCastAnimMs);
 }
 
@@ -224,7 +244,7 @@ void CardWidget::playDiscardAnimation(bool autoRedraw) {
     updateBorderAndGlow();
     stopAnimations();
     pendingRedraw_ = autoRedraw;
-    startTranslateAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kDiscardOffsetY, kDiscardAnimMs, autoRedraw);
+    startTranslateYAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kDiscardOffsetY, kDiscardAnimMs, autoRedraw);
     startOpacityAnim(LV_OPA_COVER, LV_OPA_TRANSP, kDiscardAnimMs);
 }
 
@@ -232,7 +252,7 @@ void CardWidget::playDrawAnimation() {
     if (root_ == nullptr) return;
     stopAnimations();
     pendingRedraw_ = false;
-    startTranslateAnim(kDrawStartY, 0, kDrawAnimMs, false);
+    startTranslateYAnim(kDrawStartY, 0, kDrawAnimMs, false);
     startOpacityAnim(LV_OPA_TRANSP, affordable_ ? LV_OPA_COVER : LV_OPA_70, kDrawAnimMs);
 }
 
@@ -242,6 +262,7 @@ void CardWidget::resetVisualState() {
     pendingRedraw_ = false;
     selected_      = false;
     lv_obj_clear_state(root_, LV_STATE_CHECKED);
+    lv_obj_set_x(root_, static_cast<lv_coord_t>(baseX_ + shiftX_));
     lv_obj_set_style_translate_y(root_, 0, LV_PART_MAIN);
     setAffordable(affordable_);
     updateBorderAndGlow();
@@ -325,10 +346,11 @@ void CardWidget::updateBorderAndGlow() {
 
 void CardWidget::stopAnimations() {
     lv_anim_del(this, execTranslateY);
+    lv_anim_del(this, execPosX);
     lv_anim_del(this, execOpacity);
 }
 
-void CardWidget::startTranslateAnim(int32_t fromY, int32_t toY, uint32_t durationMs, bool triggerRedraw) {
+void CardWidget::startTranslateYAnim(int32_t fromY, int32_t toY, uint32_t durationMs, bool triggerRedraw) {
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, this);
@@ -337,6 +359,17 @@ void CardWidget::startTranslateAnim(int32_t fromY, int32_t toY, uint32_t duratio
     lv_anim_set_time(&a, durationMs);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     if (triggerRedraw) lv_anim_set_ready_cb(&a, onSlideComplete);
+    lv_anim_start(&a);
+}
+
+void CardWidget::startShiftXAnim(int32_t fromX, int32_t toX, uint32_t durationMs) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, this);
+    lv_anim_set_exec_cb(&a, execPosX);
+    lv_anim_set_values(&a, fromX, toX);
+    lv_anim_set_time(&a, durationMs);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_start(&a);
 }
 
@@ -359,6 +392,11 @@ void CardWidget::onClicked(lv_event_t* e) {
 void CardWidget::execTranslateY(void* var, int32_t value) {
     auto* self = static_cast<CardWidget*>(var);
     if (self != nullptr && self->root_ != nullptr) lv_obj_set_style_translate_y(self->root_, static_cast<lv_coord_t>(value), LV_PART_MAIN);
+}
+
+void CardWidget::execPosX(void* var, int32_t value) {
+    auto* self = static_cast<CardWidget*>(var);
+    if (self != nullptr && self->root_ != nullptr) lv_obj_set_x(self->root_, static_cast<lv_coord_t>(value));
 }
 
 void CardWidget::execOpacity(void* var, int32_t value) {

@@ -167,10 +167,13 @@ private:
     void applyModeVisuals();
     void refreshStageViewport();
     void refreshDockCards();
+    void applyCarouselOffset(lv_coord_t offsetX, bool animate);
     void selectDockSlot(uint8_t idx);
     void handleDockTap(uint8_t slotIdx);
+    void handleDockPointerEvent(lv_event_t* e);
 
     static void onDockCardTapped(uint8_t slotIdx, void* userData);
+    static void onDockPointerEvent(lv_event_t* e);
     static void onDockGestureEvent(lv_event_t* e);
     static void onModeBtnEvent(lv_event_t* e);
     static void onDungeonActionEvent(lv_event_t* e);
@@ -207,6 +210,11 @@ private:
     bool           shameWakeOk_    = false;
     bool           tavernBtnOk_[3] = {false, false, false};
     bool           initialized_    = false;
+    bool           dockDragging_   = false;
+    bool           suppressTap_    = false;
+    lv_coord_t     dragStartX_     = 0;
+    lv_coord_t     dragStartOffX_  = 0;
+    lv_coord_t     carouselOffX_   = 0;
 
     const ClassDef* activeClass_    = nullptr;
     uint8_t         activeClassIdx_ = 0;

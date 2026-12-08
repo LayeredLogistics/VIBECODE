@@ -40,6 +40,9 @@ public:
     void bindCustom(const CardVisualSpec& spec);
     void setEmpty();
 
+    void setCarouselShift(lv_coord_t shiftX, bool animate = true);
+    lv_coord_t baseX() const;
+
     void setSelected(bool selected, bool animate = true);
     bool isSelected() const;
 
@@ -62,11 +65,13 @@ private:
     void applyVisuals(const CardVisualSpec& spec);
     void updateBorderAndGlow();
     void stopAnimations();
-    void startTranslateAnim(int32_t fromY, int32_t toY, uint32_t durationMs, bool triggerRedraw);
+    void startTranslateYAnim(int32_t fromY, int32_t toY, uint32_t durationMs, bool triggerRedraw);
+    void startShiftXAnim(int32_t fromX, int32_t toX, uint32_t durationMs);
     void startOpacityAnim(int32_t fromOpa, int32_t toOpa, uint32_t durationMs);
 
     static void onClicked(lv_event_t* e);
     static void execTranslateY(void* var, int32_t value);
+    static void execPosX(void* var, int32_t value);
     static void execOpacity(void* var, int32_t value);
     static void onSlideComplete(lv_anim_t* anim);
 
@@ -82,6 +87,8 @@ private:
 
     CardTapCallback onTap_;
     void*           userData_;
+    lv_coord_t      baseX_;
+    lv_coord_t      shiftX_;
     uint8_t         slotIndex_;
     RarityTier      rarity_;
     bool            selected_;
