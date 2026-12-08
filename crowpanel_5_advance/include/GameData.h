@@ -15,8 +15,9 @@ constexpr const char* kMonstersJsonPath = "/game_data/monsters.json";
 constexpr const char* kCursesJsonPath   = "/game_data/curses.json";
 
 constexpr uint8_t kStarterDeckSize = 4;
+constexpr uint8_t kMaxRunDeckSize  = 16;
 constexpr uint8_t kMaxClasses      = 12;
-constexpr uint8_t kMaxCards        = 64;
+constexpr uint8_t kMaxCards        = 72;
 constexpr uint8_t kMaxMonsters     = 32;
 constexpr uint8_t kMaxCurses       = 12;
 
@@ -99,7 +100,6 @@ public:
     GameData(const GameData&) = delete;
     GameData& operator=(const GameData&) = delete;
 
-    // Allocates PSRAM database, seeds missing /game_data/*.json files, and loads all packs.
     bool load(StorageManager& storage, bool forceReseed = false);
     void clear();
 
@@ -118,8 +118,6 @@ public:
     const MonsterDef* findMonsterById(const char* id) const;
     const CurseDef*   curseForStrike(uint8_t strikeLevel) const;
 
-    // Populates up to kStarterDeckSize card pointers for the given class index.
-    // Returns count of resolved starter cards.
     uint8_t getStarterDeck(uint8_t classIndex, const CardDef* outCards[kStarterDeckSize]) const;
 
     void logSummary() const;

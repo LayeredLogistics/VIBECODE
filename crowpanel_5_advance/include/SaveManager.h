@@ -1,6 +1,8 @@
 #pragma once
 
+#include "GameData.h"
 #include "GearVault.h"
+#include "TavernHub.h"
 #include "WalkOfShame.h"
 
 #include <cstdint>
@@ -34,6 +36,18 @@ struct HeroSaveSnapshot {
     bool     inContinuedDive      = false;
     uint8_t  reDiveDepth          = 0;
     bool     trophyEarnedThisDive = false;
+
+    // Goal 8.2: Scrap, Storage Tiers, Quick-Belt, Bar Tab, Flights, Bar Bets & Expanded Deck
+    uint16_t      scrap           = 0;
+    uint8_t       satchelTier     = 0;
+    uint8_t       trunkTier       = 0;
+    QuickItemKind quickBelt[kQuickBeltSlots]{};
+    uint16_t      barTabDebt      = 0;
+    DrinkFlight   activeFlight    = DrinkFlight::kNone;
+    BarBetKind    activeBarBet    = BarBetKind::kNone;
+    uint32_t      wheelSpinDay    = 0;
+    uint8_t       runDeckCount    = 0;
+    char          runDeckIds[kMaxRunDeckSize][24]{};
 
     WalkOfShameState shame{};
 

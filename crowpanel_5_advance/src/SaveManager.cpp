@@ -15,7 +15,7 @@ namespace {
 
 constexpr const char* kSaveDirPath     = "/saves";
 constexpr const char* kHeroSavePath    = "/saves/hero_save.json";
-constexpr size_t      kSaveJsonBufSize = 16384;
+constexpr size_t      kSaveJsonBufSize = 20480;
 
 struct PsramJsonAllocator : ArduinoJson::Allocator {
     void* allocate(size_t size) override {
@@ -30,16 +30,18 @@ struct PsramJsonAllocator : ArduinoJson::Allocator {
 };
 
 void writeGearItem(JsonObject obj, const GearItem& it) {
-    obj["n"] = it.name;
-    obj["s"] = static_cast<uint8_t>(it.slot);
-    obj["c"] = static_cast<uint8_t>(it.category);
-    obj["r"] = static_cast<uint8_t>(it.rarity);
-    obj["d"] = it.bonusDmg;
-    obj["h"] = it.bonusHp;
-    obj["b"] = it.bonusBlock;
-    obj["x"] = it.bonusD20;
-    obj["l"] = it.bonusTorch;
-    obj["v"] = it.goldValue;
+    obj["n"]  = it.name;
+    obj["s"]  = static_cast<uint8_t>(it.slot);
+    obj["c"]  = static_cast<uint8_t>(it.category);
+    obj["r"]  = static_cast<uint8_t>(it.rarity);
+    obj["st"] = static_cast<uint8_t>(it.setId);
+    obj["rf"] = it.reforgeLevel;
+    obj["d"]  = it.bonusDmg;
+    obj["h"]  = it.bonusHp;
+    obj["b"]  = it.bonusBlock;
+    obj["x"]  = it.bonusD20;
+    obj["l"]  = it.bonusTorch;
+    obj["v"]  = it.goldValue;
 }
 
 GearItem readGearItem(JsonObjectConst obj) {
@@ -47,16 +49,18 @@ GearItem readGearItem(JsonObjectConst obj) {
     const char* name = obj["n"] | "";
     if (name[0] == '\0') return it;
 
-    it.valid      = true;
-    it.slot       = static_cast<EquipSlot>(static_cast<uint8_t>(obj["s"] | 0) % kEquipSlotCount);
-    it.category   = static_cast<ItemCategory>(obj["c"] | 1);
-    it.rarity     = static_cast<RarityTier>(obj["r"] | 0);
-    it.bonusDmg   = obj["d"] | 0;
-    it.bonusHp    = obj["h"] | 0;
-    it.bonusBlock = obj["b"] | 0;
-    it.bonusD20   = obj["x"] | 0;
-    it.bonusTorch = obj["l"] | 0;
-    it.goldValue  = obj["v"] | 10;
+    it.valid        = true;
+    it.slot         = static_cast<EquipSlot>(static_cast<uint8_t>(obj["s"] | 0) % kEquipSlotCount);
+    it.category     = static_cast<ItemCategory>(obj["c"] | 1);
+    it.rarity       = static_cast<RarityTier>(obj["r"] | 0);
+    it.setId        = static_cast<GearSetId>(obj["st"] | 0);
+    it.reforgeLevel = obj["rf"] | 0;
+    it.bonusDmg     = obj["d"] | 0;
+    it.bonusHp      = obj["h"] | 0;
+    it.bonusBlock   = obj["b"] | 0;
+    it.bonusD20     = obj["x"] | 0;
+    it.bonusTorch   = obj["l"] | 0;
+    it.goldValue    = obj["v"] | 10;
     std::snprintf(it.name, sizeof(it.name), "%s", name);
     return it;
 }
@@ -91,6 +95,23 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
     doc["rdp"] = snap.reDiveDepth;
     doc["tdv"] = snap.trophyEarnedThisDive;
 
+    // Goal 8.2 fields
+    doc["scr"] = snap.scrap;
+    doc["sat"] = snap.satchelTier;
+    doc["trk"] = snap.trunkTier;
+    doc["tab"] = snap.barTabDebt;
+    doc["flt"] = static_cast<uint8_t>(snap.activeFlight);
+    doc["bet"] = static_cast<uint8_t>(snap.activeBarBet);
+    doc["whl"] = snap.wheelSpinDay;
+
+    JsonArray qb = doc["qb"].to<JsonArray>();
+    for (uint8_t i = 0; i < kQuickBeltSlots; ++i) qb.add(static_cast<uint8_t>(snap.quickBelt[i]));
+
+    JsonArray dk = doc["dk"].to<JsonArray>();
+    for (uint8_t i = 0; i < snap.runDeckCount && i < kMaxRunDeckSize; ++i) {
+        if (snap.runDeckIds[i][0] != '\0') dk.add(snap.runDeckIds[i]);
+    }
+
     JsonObject sh = doc["shame"].to<JsonObject>();
     sh["st"] = snap.shame.strikes;
     sh["be"] = snap.shame.blackEye;
@@ -111,14 +132,12 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
 
     JsonArray bag = doc["bag"].to<JsonArray>();
     for (uint8_t i = 0; i < snap.backpackCount && i < kBackpackCapacity; ++i) {
-        if (!snap.backpack[i].valid) continue;
-        writeGearItem(bag.add<JsonObject>(), snap.backpack[i]);
+        if (snap.backpack[i].valid) writeGearItem(bag.add<JsonObject>(), snap.backpack[i]);
     }
 
     JsonArray lock = doc["lock"].to<JsonArray>();
     for (uint8_t i = 0; i < snap.footlockerCount && i < kFootlockerCap; ++i) {
-        if (!snap.footlocker[i].valid) continue;
-        writeGearItem(lock.add<JsonObject>(), snap.footlocker[i]);
+        if (snap.footlocker[i].valid) writeGearItem(lock.add<JsonObject>(), snap.footlocker[i]);
     }
 
     char* buf = static_cast<char*>(heap_caps_malloc(kSaveJsonBufSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -131,19 +150,10 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
         ok = storage.writeTextFileAtomic(kHeroSavePath, buf, written);
     }
     std::free(buf);
-
-    if (ok) {
-        Serial.printf("[SAVE] Atomic save OK (%u bytes): cls=%s F%u-R%u %luG/%luG bag=%u lock=%u trp=%u\n",
-                      static_cast<unsigned>(written), snap.classId,
-                      static_cast<unsigned>(snap.floorNum), static_cast<unsigned>(snap.roomNum),
-                      static_cast<unsigned long>(snap.carriedGold),
-                      static_cast<unsigned long>(snap.vaultedGold),
-                      static_cast<unsigned>(snap.backpackCount),
-                      static_cast<unsigned>(snap.footlockerCount),
-                      static_cast<unsigned>(snap.trophies));
-    } else {
-        Serial.println("[SAVE] Atomic save FAILED");
-    }
+    Serial.printf("[SAVE] Atomic save %s (%u B): cls=%s deck=%u scrap=%u tab=%uG\n",
+                  ok ? "OK" : "FAIL", static_cast<unsigned>(written), snap.classId,
+                  static_cast<unsigned>(snap.runDeckCount), static_cast<unsigned>(snap.scrap),
+                  static_cast<unsigned>(snap.barTabDebt));
     return ok;
 }
 
@@ -155,26 +165,17 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
     if (buf == nullptr) return false;
 
     const size_t readLen = storage.readTextFile(kHeroSavePath, buf, kSaveJsonBufSize);
-    if (readLen == 0U) {
-        std::free(buf);
-        return false;
-    }
+    if (readLen == 0U) { std::free(buf); return false; }
 
     PsramJsonAllocator alloc;
     JsonDocument doc(&alloc);
     const DeserializationError err = deserializeJson(doc, buf, readLen);
     std::free(buf);
-    if (err) {
-        Serial.printf("[SAVE] hero_save.json parse error: %s\n", err.c_str());
-        return false;
-    }
+    if (err) { Serial.printf("[SAVE] hero_save.json parse error: %s\n", err.c_str()); return false; }
 
     const uint8_t ver = doc["v"] | 0;
-    if (ver != kSaveSchemaVersion) {
-        return false;
-    }
+    if (ver != kSaveSchemaVersion) return false;
 
-    // Zero in-place in PSRAM (never construct a ~7.5 KB HeroSaveSnapshot temporary on the stack)
     std::memset(&outSnap, 0, sizeof(HeroSaveSnapshot));
     outSnap.version              = ver;
     std::snprintf(outSnap.classId, sizeof(outSnap.classId), "%s", doc["cls"] | "keg_knight");
@@ -195,6 +196,26 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
     outSnap.reDiveDepth          = doc["rdp"] | 0;
     outSnap.trophyEarnedThisDive = doc["tdv"] | false;
 
+    outSnap.scrap        = doc["scr"] | 0;
+    outSnap.satchelTier  = doc["sat"] | 0;
+    outSnap.trunkTier    = doc["trk"] | 0;
+    outSnap.barTabDebt   = doc["tab"] | 0;
+    outSnap.activeFlight = static_cast<DrinkFlight>(doc["flt"] | 0);
+    outSnap.activeBarBet = static_cast<BarBetKind>(doc["bet"] | 0);
+    outSnap.wheelSpinDay = doc["whl"] | 0UL;
+
+    uint8_t qi = 0;
+    for (JsonVariantConst v : doc["qb"].as<JsonArrayConst>()) {
+        if (qi >= kQuickBeltSlots) break;
+        outSnap.quickBelt[qi++] = static_cast<QuickItemKind>(v | 0);
+    }
+
+    for (JsonVariantConst v : doc["dk"].as<JsonArrayConst>()) {
+        if (outSnap.runDeckCount >= kMaxRunDeckSize) break;
+        const char* id = v | "";
+        if (id[0] != '\0') std::snprintf(outSnap.runDeckIds[outSnap.runDeckCount++], 24, "%s", id);
+    }
+
     JsonObjectConst sh = doc["shame"];
     if (!sh.isNull()) {
         outSnap.shame.strikes          = sh["st"] | 0;
@@ -209,32 +230,18 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
 
     for (JsonObjectConst o : doc["eq"].as<JsonArrayConst>()) {
         const uint8_t idx = o["idx"] | 255;
-        if (idx < kEquipSlotCount) {
-            outSnap.equipped[idx] = readGearItem(o);
-        }
+        if (idx < kEquipSlotCount) outSnap.equipped[idx] = readGearItem(o);
     }
-
     for (JsonObjectConst o : doc["bag"].as<JsonArrayConst>()) {
         if (outSnap.backpackCount >= kBackpackCapacity) break;
         const GearItem it = readGearItem(o);
         if (it.valid) outSnap.backpack[outSnap.backpackCount++] = it;
     }
-
     for (JsonObjectConst o : doc["lock"].as<JsonArrayConst>()) {
         if (outSnap.footlockerCount >= kFootlockerCap) break;
         const GearItem it = readGearItem(o);
         if (it.valid) outSnap.footlocker[outSnap.footlockerCount++] = it;
     }
-
-    Serial.printf("[SAVE] Restored hero_save.json: cls=%s F%u-R%u %luG/%luG bag=%u lock=%u strikes=%u trp=%u\n",
-                  outSnap.classId, static_cast<unsigned>(outSnap.floorNum),
-                  static_cast<unsigned>(outSnap.roomNum),
-                  static_cast<unsigned long>(outSnap.carriedGold),
-                  static_cast<unsigned long>(outSnap.vaultedGold),
-                  static_cast<unsigned>(outSnap.backpackCount),
-                  static_cast<unsigned>(outSnap.footlockerCount),
-                  static_cast<unsigned>(outSnap.shame.strikes),
-                  static_cast<unsigned>(outSnap.trophies));
     return true;
 }
 

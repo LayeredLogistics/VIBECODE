@@ -76,7 +76,7 @@ constexpr const char kDefaultClassesJson[] = R"JSON({
 })JSON";
 
 constexpr const char kDefaultCardsJson[] = R"JSON({
-  "version": 1,
+  "version": 2,
   "cards": [
     {"id":"keg_slam","name":"Keg Slam","short":"6 DMG + Push 1","desc":"Hurl a brass-banded cask at a foe. Pushes target 1 tile back.","ap":2,"pow":6,"rng":1,"kind":"attack","rarity":"rare","kb":true,"aoe":false},
     {"id":"hold_my_ale","name":"Hold My Ale","short":"+5 Block","desc":"Plant your boots and brace behind stout oak until next turn.","ap":1,"pow":5,"rng":0,"kind":"defense","rarity":"uncommon","kb":false,"aoe":false},
@@ -125,7 +125,33 @@ constexpr const char kDefaultCardsJson[] = R"JSON({
     {"id":"hangover_fog","name":"Hangover Fog","short":"Curse: Waste","desc":"Walk of Shame Strike 1: Dead card clogging your 4-card hand.","ap":2,"pow":0,"rng":0,"kind":"curse","rarity":"cursed","kb":false,"aoe":false},
     {"id":"bar_tab_lien","name":"Bar Tab Lien","short":"Curse: -5G","desc":"Walk of Shame Strike 2: Pay 5 gold just to discard this.","ap":1,"pow":0,"rng":0,"kind":"curse","rarity":"cursed","kb":false,"aoe":false},
     {"id":"dunce_cap_hex","name":"Dunce Cap Hex","short":"Curse: -1 AP","desc":"Walk of Shame Strike 3: Glowing cap reduces max AP to 5.","ap":3,"pow":0,"rng":0,"kind":"curse","rarity":"cursed","kb":false,"aoe":false},
-    {"id":"soul_debt_chain","name":"Soul-Debt Chain","short":"Curse: Debt","desc":"Walk of Shame Strike 4+: Unplayable until Penance Bounty.","ap":4,"pow":0,"rng":0,"kind":"curse","rarity":"cursed","kb":false,"aoe":false}
+    {"id":"soul_debt_chain","name":"Soul-Debt Chain","short":"Curse: Debt","desc":"Walk of Shame Strike 4+: Unplayable until Penance Bounty.","ap":4,"pow":0,"rng":0,"kind":"curse","rarity":"cursed","kb":false,"aoe":false},
+
+    {"id":"molotov_pint","name":"Molotov Pint","short":"7 DMG Burn AoE","desc":"Lob a flaming IPA bottle. Ignites wet floors for Booze Blasts!","ap":2,"pow":7,"rng":3,"kind":"attack","rarity":"rare","kb":false,"aoe":true},
+    {"id":"barstool_yeet","name":"Barstool Yeet","short":"5 DMG + Push","desc":"Hurl a heavy oak stool across the room, shoving foes back.","ap":2,"pow":5,"rng":2,"kind":"attack","rarity":"uncommon","kb":true,"aoe":false},
+    {"id":"headbutt_slam","name":"Drunken Headbutt","short":"8 DMG + Stun","desc":"Reckless skull-crack at melee range that stuns and shoves.","ap":2,"pow":8,"rng":1,"kind":"attack","rarity":"rare","kb":true,"aoe":false},
+    {"id":"dartboard_snipe","name":"Bullseye Dart","short":"5 DMG + Mark","desc":"Pin a foe from range 3, marking them for +2 bonus damage.","ap":1,"pow":5,"rng":3,"kind":"attack","rarity":"uncommon","kb":false,"aoe":false},
+    {"id":"keg_roll","name":"Rolling Cask","short":"6 DMG AoE Push","desc":"Bowl a full keg down the cellar, shoving every foe in reach.","ap":3,"pow":6,"rng":2,"kind":"attack","rarity":"epic","kb":true,"aoe":true},
+    {"id":"broken_bottle","name":"Broken Bottle","short":"4 DMG Quick","desc":"Cheap 1-AP barroom jab that always gets the point across.","ap":1,"pow":4,"rng":1,"kind":"attack","rarity":"common","kb":false,"aoe":false},
+    {"id":"sniper_cork","name":"Champagne Cork","short":"7 DMG Range 4","desc":"High-pressure cork shot marking targets across the cellar.","ap":2,"pow":7,"rng":4,"kind":"attack","rarity":"rare","kb":false,"aoe":false},
+    {"id":"grease_fire","name":"Fryer Flare","short":"8 DMG Burn AoE","desc":"Scorching kitchen grease wave detonating soaked tiles.","ap":3,"pow":8,"rng":2,"kind":"attack","rarity":"epic","kb":false,"aoe":true},
+    {"id":"bouncer_shove","name":"Velvet Rope Shove","short":"4 DMG + Push","desc":"1-AP bouncer toss ideal for pit kills and cracked walls.","ap":1,"pow":4,"rng":1,"kind":"attack","rarity":"uncommon","kb":true,"aoe":false},
+    {"id":"last_call_haymaker","name":"Last Call Haymaker","short":"11 DMG Heavy","desc":"Massive 3-AP windup punch that sends monsters flying.","ap":3,"pow":11,"rng":1,"kind":"attack","rarity":"legendary","kb":true,"aoe":false},
+    {"id":"double_shot","name":"Double Shot","short":"5 DMG Range 2","desc":"Quick twin-pour strike with crisp range.","ap":1,"pow":5,"rng":2,"kind":"attack","rarity":"uncommon","kb":false,"aoe":false},
+    {"id":"table_flip","name":"Table Flip","short":"5 DMG AoE Push","desc":"Flip a heavy tavern table, scattering every adjacent monster.","ap":2,"pow":5,"rng":1,"kind":"attack","rarity":"rare","kb":true,"aoe":true},
+    {"id":"iron_tray","name":"Iron Serving Tray","short":"+7 Block","desc":"Heavy cast-iron platter that shrugs off boss swings.","ap":2,"pow":7,"rng":0,"kind":"defense","rarity":"uncommon","kb":false,"aoe":false},
+    {"id":"duck_and_cover","name":"Duck Behind Bar","short":"+5 Block","desc":"Quick 1-AP dive behind oak paneling.","ap":1,"pow":5,"rng":0,"kind":"defense","rarity":"common","kb":false,"aoe":false},
+    {"id":"keg_fortress","name":"Keg Fortress","short":"+10 Block","desc":"Stack empty barrels into an impenetrable cellar bunker.","ap":2,"pow":10,"rng":0,"kind":"defense","rarity":"epic","kb":false,"aoe":false},
+    {"id":"liquid_armor","name":"Liquid Armor","short":"+8 Block","desc":"Numb the pain with high-proof stout (+8 Block).","ap":2,"pow":8,"rng":0,"kind":"defense","rarity":"rare","kb":false,"aoe":false},
+    {"id":"hair_of_dog","name":"Hair of the Dog","short":"Heal 5 HP","desc":"Morning-after tonic that patches up 5 HP cleanly.","ap":1,"pow":5,"rng":0,"kind":"utility","rarity":"uncommon","kb":false,"aoe":false},
+    {"id":"triple_espresso","name":"Espresso Stout","short":"Heal 3 / +2 DMG","desc":"Jolt of caffeine and malt: heal 3 HP or charge +2 DMG.","ap":1,"pow":3,"rng":0,"kind":"utility","rarity":"common","kb":false,"aoe":false},
+    {"id":"top_shelf_pour","name":"Top-Shelf Pour","short":"Heal 9 HP","desc":"Rare reserve whiskey restoring 9 HP in a single swig.","ap":2,"pow":9,"rng":0,"kind":"utility","rarity":"epic","kb":false,"aoe":false},
+    {"id":"bar_fight_rally","name":"Tavern Rally","short":"Heal 4 / +2 DMG","desc":"Roar a drinking song to mend wounds or supercharge strikes.","ap":1,"pow":4,"rng":0,"kind":"utility","rarity":"rare","kb":false,"aoe":false},
+    {"id":"loaded_dice","name":"Loaded Dice","short":"6 DMG Gamble","desc":"Flick weighted bone dice at a foe from range 3.","ap":1,"pow":6,"rng":3,"kind":"attack","rarity":"rare","kb":false,"aoe":false},
+    {"id":"coin_toss_slam","name":"Heavy Coin Pouch","short":"6 DMG + Push","desc":"Swing a sack of tavern brass right into a goblin's jaw.","ap":2,"pow":6,"rng":1,"kind":"attack","rarity":"uncommon","kb":true,"aoe":false},
+    {"id":"flaming_shot","name":"Flaming Shot","short":"5 DMG Burn AoE","desc":"1-AP firebreath splash perfect for lighting ale spills.","ap":1,"pow":5,"rng":2,"kind":"attack","rarity":"rare","kb":false,"aoe":true},
+    {"id":"spiked_knuckles","name":"Brass Knuckles","short":"6 DMG Melee","desc":"1-AP street brawler punch with zero subtlety.","ap":1,"pow":6,"rng":1,"kind":"attack","rarity":"rare","kb":false,"aoe":false},
+    {"id":"golden_stein","name":"Golden Stein","short":"+12 Block","desc":"Legendary gilded tankard that blocks almost anything.","ap":2,"pow":12,"rng":0,"kind":"defense","rarity":"legendary","kb":false,"aoe":false}
   ]
 })JSON";
 
