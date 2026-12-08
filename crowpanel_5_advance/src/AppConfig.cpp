@@ -83,6 +83,12 @@ bool AppConfig::load(StorageManager& storage) {
     }
 
     std::free(buf);
+
+    if (data_.geminiModel[0] == '\0' || equalsIgnoreCase(data_.geminiModel, "gemini-2.5-flash")) {
+        copySafe(data_.geminiModel, sizeof(data_.geminiModel), "gemini-3.5-flash-lite");
+        save(storage);
+    }
+
     Serial.println("[CFG] Loaded /config.ini successfully.");
     return true;
 }
@@ -334,11 +340,15 @@ bool AppConfig::applyKeyValue(const char* key, const char* value) {
         return true;
     }
     if (equalsIgnoreCase(key, "gemini_model")) {
-        copySafe(data_.geminiModel, sizeof(data_.geminiModel), value);
+        if (value != nullptr && value[0] != '\0' && !equalsIgnoreCase(value, "gemini-2.5-flash")) {
+            copySafe(data_.geminiModel, sizeof(data_.geminiModel), value);
+        }
         return true;
     }
     if (equalsIgnoreCase(key, "gemini_tts_model")) {
-        copySafe(data_.geminiTtsModel, sizeof(data_.geminiTtsModel), value);
+        if (value != nullptr && value[0] != '\0') {
+            copySafe(data_.geminiTtsModel, sizeof(data_.geminiTtsModel), value);
+        }
         return true;
     }
     if (equalsIgnoreCase(key, "ai_daily_cap")) {

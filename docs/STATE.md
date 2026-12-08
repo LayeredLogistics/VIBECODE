@@ -2,7 +2,7 @@
 
 **Project:** *Dungeons & Dumbasses: The Sunken Pint* (`layeredlogistics/vibecode`)
 **Target Hardware:** Elecrow CrowPanel Advance 5.0" (`DIS02050A`, `ESP32-S3-N16R8`, DIP `0 0` `mic&spk`, unified `role=master|player`) + optional `heltec_v4_r8`
-**Status:** **Phase 8 Underway — Goals 8.1, 8.2 & 8.3 Verified.** CrowPanel Advance 5.0 runs the full zero-jitter persistent hardware/UI/audio/network/AI/campaign baseline plus Goal 8.1 tactical depth, Goal 8.2 expanded deck/loot/tavern economy, and Goal 8.3 mechanical class perks & `0–100%` Liquid Courage Ultimates across all 8 starter classes. **Next up: Goal 8.4 — Boss Phases, Multiplayer Betrayal, Master "Game Night" & Next-Level Gemini.**
+**Status:** **Phase 8 Underway — Goals 8.1, 8.2 & 8.3 Verified (`gemini-3.5-flash-lite` & `gemini-3.8-flash-tts` Live + Serial CLI/Ticker Restored).** CrowPanel Advance 5.0 runs the full zero-jitter persistent hardware/UI/audio/network/AI/campaign baseline plus Goal 8.1 tactical depth, Goal 8.2 expanded deck/loot/tavern economy, and Goal 8.3 mechanical class perks & `0–100%` Liquid Courage Ultimates across all 8 starter classes. **Next up: Goal 8.4 — Boss Phases, Multiplayer Betrayal, Master "Game Night" & Next-Level Gemini.**
 
 ## Immediate Next Task (Goal 8.4 — Boss Phases, Multiplayer Betrayal, Master "Game Night" & Next-Level Gemini)
 > **Build out Boss Enrage phases, next-level Gemini Director/Voice features, party politics/betrayal, and Master War-Room "Game Night" mode across `Protocol.h`, `MasterEngine`, `CoopEngine`, `CombatEngine`, `AiDirector`, `VoiceEngine`, and `main.cpp`:**
@@ -20,6 +20,7 @@
 - **Goals 9.1–9.3 (Phase 9) — Graphical, Zero-Modal Touch UX (Option B) & UI Livery Overhaul:** 8 Class Sprites, Expanded Monster/Boss Sprites, Overhead Nameplates, Biome Palettes, Torch Vignette, Type-Decorated Card Livery, Swipeable Visual Card Carousels, Full-Screen 3-Tab Vault + Interactive Hero Silhouette Paper-Doll, Tavern Livery, Visual War-Room Spire & Moonlit Sunken Cemetery.
 
 ## Verified Recent Milestones
+- **Gemini Model Guard & Serial CLI/Ticker Restoration Verified (`AppConfig.cpp`, `AiDirector.h/.cpp`, `main.cpp`):** Guarded `AppConfig::applyKeyValue()` and `AppConfig::load()` so stale `gemini-2.5-flash` entries in `/config.ini` are ignored/migrated to `gemini-3.5-flash-lite` (`v1beta/models/%s:generateContent`), verified live `AI GEN` and `gemini-3.8-flash-tts` voice playback, and restored `PORTAL`, `WIFI`, and `MQTT` serial CLI commands along with the periodic `[CrowPanel 5.0]` heartbeat status line in `main.cpp`.
 - **Goal 8.3 Verified (`CombatEngine.h/.cpp`, `main.cpp`):** Wired all 8 mechanical class perks (`HeroClassPerk`: *Keg-Knight* `+3` room-start BLK & `+2` BLK on knockback shove; *Hex-Slinger* `+2` DMG on first ranged attack/turn; *Back-Alley Bastard* `+2` DMG vs `Stunned`/`Marked`; *Plague-Barber* utility cleanses `Poisoned` & kills spread `Poisoned` to adjacent foes; *Tax-Collector* `+2G` on direct card damage & `+1` DMG per `100G` carried up to `+3`; *Barrel-Mancer* `+2` splash DMG on keg/AoE blasts; *Doom-Bard* `+1` AP on first AoE riff/room; *Feral Janitor* wet-floor grip + `+2` DMG / `+2` HP regen on `kWetFloor`/`kDebris`), added `0–100%` **Liquid Courage** charging (`LC:XX%` / `ULT READY!` HUD indicator), and implemented 8 class-specific 0-AP **Class Ultimates** triggered by tapping the Hero at `100%` LC (or `ULT` CLI).
 - **Goal 8.2 Verified (`GameData.h`, `GameDataDefaults.cpp`, `GearVault.h/.cpp`, `TavernHub.h/.cpp`, `SaveManager.h/.cpp`, `main.cpp`):** Expanded `cards.json` to 64 cards (`kMaxCards = 72`), implemented 12–16 card Draw/Discard/Short Rest cycling (`D:draw/disc` HUD counter) and 1-of-3 Card Drafting (bosses/chests/`DRAFT` CLI), expanded `loot_tables.json` to `48×48×36` (82,944+ combos) with 2/3-piece Gear Set Bonuses (*Cellar Rat*, *Taxman's*, *Brewmaster's*, *Cursed*), Upgradeable Satchel (12->18->24) & Trunk (16->24->32), 3-slot Quick-Belt (tap Hero to consume), Salvage & Reforge Bench (`+1` to `+3`), Bar Tab (100G credit, +10%/floor interest, Debt-Collector Bouncer spawn), Pre-Delve Drink Flights, Bar Bets, Wheel of Bad Decisions (10G/day), High-Low d20 (15G), RTC Happy Hour (5–7 PM) & 2-AM Last Call (12–4 AM), and full atomic PSRAM save persistence.
 - **Goal 8.1 Verified (`IsoRenderer.h/.cpp`, `CombatEngine.h/.cpp`, `ExplorationEngine.cpp`, `AudioEngine.h/.cpp`, `main.cpp`):** Telegraphed Enemy Intents, `IsoEntity` status bitmask, Booze Explosions, Explosive Kegs, Cracked Secret Walls, Friendly-Fire Knockback, Hold My Beer adrenaline + low-HP heartbeat, Mimic Chests, The Shady Fence, Stray Tavern Cat, Tappable Scenery, persistent battlefield scars, and PSRAM-synthesized arcade audio stingers.
@@ -43,3 +44,13 @@
 - [ ] **Goal 8.4:** 50% HP Boss Enrage, Next-Level Gemini, Helpful Pint / Bribes, Pass-the-Curse Hot Potato, Friend Bounties, Chalk Outlines, Master Game Night Mutators & Superlatives *(NEXT: 8.4)*
 - [ ] **Goal 8.5:** Strike-Out Permadeath (`deadClassMask`) + Heirloom Vault, Permanent Tavern Renovations (Trophy Unlocks), Custom Tombstone Epitaphs, Sunken Cemetery + Campaign Stats & "It Was All a Dream" Fresh Reset
 - [ ] **Goals 9.1–9.3 (Phase 9):** Graphical, Zero-Modal Touch UX (Option B) & UI Livery Overhaul
+```[cite: 1, 2, 7, 22, 24, 25]
+
+---
+
+### Ready for **Goal 8.4**?
+To start **Goal 8.4**, please upload:
+- `shared/Protocol.h`
+- `crowpanel_5_advance/include/MasterEngine.h` & `crowpanel_5_advance/src/MasterEngine.cpp`
+- `crowpanel_5_advance/include/CoopEngine.h` & `crowpanel_5_advance/src/CoopEngine.cpp`
+- `crowpanel_5_advance/include/VoiceEngine.h` & `crowpanel_5_advance/src/VoiceEngine.cpp` *(we already have `AiDirector.h/.cpp` in context)*[cite: 2, 22, 23]
