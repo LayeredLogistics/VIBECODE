@@ -179,6 +179,16 @@ void UiShell::setAvailableAp(uint8_t availableAp) {
     }
 }
 
+void UiShell::clearDockSelection() {
+    if (!initialized_) return;
+    selectedSlot_ = -1;
+    for (uint8_t i = 0; i < kDockSlotCount; ++i) {
+        dockCards_[i].setSelected(false, true);
+    }
+}
+
+int8_t UiShell::selectedDockSlot() const { return selectedSlot_; }
+
 void UiShell::setDungeonRoomBadge(const char* text) {
     if (initialized_ && lblHudRoom_ != nullptr && text != nullptr) lv_label_set_text(lblHudRoom_, text);
 }
@@ -770,7 +780,7 @@ void UiShell::applyModeVisuals() {
         lv_obj_move_foreground(hudToastPill_);
         lv_obj_move_foreground(btnDungeonAction_);
         lv_obj_move_foreground(bottomDock_);
-        setInspectorText("CELLAR DELVE", "Tap any visible tile to walk.\nBreach doors to delve deeper.");
+        setInspectorText("CELLAR DELVE", "Tap card to lift & highlight.\nTap again or tap target tile.");
     } else {
         lv_obj_clear_flag(rightPanel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
@@ -873,11 +883,13 @@ void UiShell::selectDockSlot(uint8_t idx) {
 
     const CardDef* card = dungeonHand_[idx];
     if (card == nullptr) { setInspectorText("EMPTY SLOT", "No card assigned to this slot."); return; }
-    char body[128];
-    std::snprintf(body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\nTap again: Play / Discard",
+    const bool playable = (card->kind != CardKind::kCurse) && (availableAp_ >= card->apCost);
+    char body[144];
+    std::snprintf(body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\n%s",
                   static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
                   static_cast<unsigned>(card->range),
-                  card->knockback ? " | Push" : "", card->aoe ? " | AoE" : "");
+                  card->knockback ? " | Push" : "", card->aoe ? " | AoE" : "",
+                  playable ? "Tap again or tap target tile to play." : "Not enough AP or Cursed.");
     setInspectorText(card->name, body);
 }
 
@@ -888,7 +900,14 @@ void UiShell::handleDockTap(uint8_t slotIdx) {
     }
     if (slotIdx >= kDockSlotCount) return;
     if (mode_ == ShellMode::kDungeon && selectedSlot_ == static_cast<int8_t>(slotIdx) && dungeonHand_[slotIdx] != nullptr) {
-        openCardModal(slotIdx);
+        const CardDef* card = dungeonHand_[slotIdx];
+        const bool playable = (card->kind != CardKind::kCurse) && (availableAp_ >= card->apCost);
+        if (playable && cb_.onCardPlayed != nullptr) {
+            cb_.onCardPlayed(slotIdx);
+            return;
+        }
+        clearDockSelection();
+        setInspectorText("CELLAR DELVE", "Card unselected. Tap card to lift & aim.");
         return;
     }
     if (mode_ == ShellMode::kTavern && selectedSlot_ == static_cast<int8_t>(slotIdx)) {

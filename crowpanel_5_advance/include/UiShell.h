@@ -95,6 +95,8 @@ public:
     void setActiveClass(const ClassDef* cls, uint8_t classIdx, uint8_t totalClasses);
     void setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp);
     void setAvailableAp(uint8_t availableAp);
+    void clearDockSelection();
+    int8_t selectedDockSlot() const;
 
     void setDungeonRoomBadge(const char* text);
     void setDungeonAction(const char* label, bool isAleStop);
@@ -228,7 +230,7 @@ private:
     uint8_t  shameStrikes_        = 0;
     char     shameSub_[28]        = "Strikes: 0/4";
     char     shameBadge_[12]      = "CLEAN";
-    char     shameInspect_[160]   = "No active Hangover, Dunce Cap, or Soul-Debt penalties.";
+    char     shameInspect_[160]   = "No active Hangover, Dunce Cap, or Debt.";
 
     uint8_t  masterOnline_        = 0;
     uint32_t masterTick_          = 0;

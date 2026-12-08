@@ -145,6 +145,11 @@ void applyShellModeHooks(sunkpint::ShellMode mode);
 void breachToNextRoom(bool allowEncounter);
 void applyIncomingMischief(const MeshProto::MischiefCastPayload& cast);
 
+void disarmCardSelection(bool clearUiSelection) {
+    g_armedCardSlot = -1;
+    if (clearUiSelection && g_displayReady) g_ui.clearDockSelection();
+}
+
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
     esp_efuse_mac_get_default(mac);
@@ -711,7 +716,7 @@ void setDungeonAp(uint8_t newAp) {
 }
 
 void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
-    g_walkPath.clear(); g_armedCardSlot = -1; g_roomClearedRewarded = false;
+    g_walkPath.clear(); disarmCardSelection(true); g_roomClearedRewarded = false;
     g_combatState.resetForRoom();
     syncClassPerk();
 
@@ -949,6 +954,7 @@ void openTavernScreen(uint8_t slotIdx) {
 }
 
 void triggerRandomEncounter() {
+    disarmCardSelection(true);
     g_activeEncounter = &sunkpint::ExplorationEngine::pickEncounter(makeSeed());
     sunkpint::ExplorationEngine::shuffleChoiceOrder(g_encChoiceOrder, makeSeed());
     g_ui.openEncounterModal(*g_activeEncounter, g_encChoiceOrder, d20BonusForActiveClass());
@@ -1110,7 +1116,7 @@ void reloadAllFromFs(bool forceReseed) {
 }
 
 void applyShellModeHooks(sunkpint::ShellMode mode) {
-    g_walkPath.clear(); g_armedCardSlot = -1;
+    g_walkPath.clear(); disarmCardSelection(true);
     const bool inDungeon = (mode == sunkpint::ShellMode::kDungeon);
     setDungeonAp(maxApForActiveClass());
     if (inDungeon) g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
@@ -1120,6 +1126,7 @@ void applyShellModeHooks(sunkpint::ShellMode mode) {
 }
 
 void triggerHeroKnockout() {
+    disarmCardSelection(true);
     const bool greedyKo = g_inContinuedDive;
     if (greedyKo) {
         if (g_trophyEarnedThisDive && g_trophies > 0U) --g_trophies;
@@ -1185,7 +1192,7 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
     const uint8_t permDmg = permanentBonusDmg();
     if (g_combatState.bonusDamage < permDmg) g_combatState.bonusDamage = permDmg;
 
-    g_armedCardSlot = -1;
+    disarmCardSelection(true);
     uint32_t goldGain = res.goldEarned;
     if (isHappyHourNow()) {
         goldGain = (goldGain * 110U) / 100U;
@@ -1263,7 +1270,7 @@ void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
             castCardAt(static_cast<uint8_t>(g_armedCardSlot), col, row)) {
             refreshDiagnosticsPanel(); return;
         }
-        g_armedCardSlot = -1;
+        disarmCardSelection(true);
     }
 
     const sunkpint::IsoVisibility vis = g_room.vis[row][col];
@@ -1512,7 +1519,7 @@ void onShellWakeUpReset() {
 }
 
 void onShellDungeonAction() {
-    ++g_tapCount; g_walkPath.clear(); g_armedCardSlot = -1;
+    ++g_tapCount; g_walkPath.clear(); disarmCardSelection(true);
     if (isHeroNearTile(sunkpint::IsoTileType::kAleStop)) {
         g_inContinuedDive = false; g_reDiveDepth = 0; g_trophyEarnedThisDive = false;
         g_ui.setMode(sunkpint::ShellMode::kTavern); applyShellModeHooks(sunkpint::ShellMode::kTavern);
@@ -1561,7 +1568,11 @@ void onShellHearRumorRequested() {
 
 void onShellDockTapped(sunkpint::ShellMode mode, uint8_t slotIdx) {
     ++g_tapCount;
-    if (mode == sunkpint::ShellMode::kDungeon) { g_armedCardSlot = static_cast<int8_t>(slotIdx); refreshIsoHighlights(); if (g_isoReady) g_iso.render(g_room); }
+    if (mode == sunkpint::ShellMode::kDungeon) {
+        g_armedCardSlot = static_cast<int8_t>(slotIdx);
+        refreshIsoHighlights();
+        if (g_isoReady) g_iso.render(g_room);
+    }
     if (g_audioReady) g_audio.playTone(static_cast<uint16_t>(520U + slotIdx * 70U), 35);
 }
 
@@ -1579,7 +1590,7 @@ void onShellCardPlayed(uint8_t slotIdx) {
 void onShellCardDiscarded(uint8_t slotIdx) {
     ++g_tapCount;
     if (slotIdx >= sunkpint::kStarterDeckSize) return;
-    g_armedCardSlot = -1; g_ui.animateCardDiscard(slotIdx, true);
+    disarmCardSelection(true); g_ui.animateCardDiscard(slotIdx, true);
     cycleHandSlot(slotIdx); refreshIsoHighlights(); refreshDungeonHud();
     if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
 }
