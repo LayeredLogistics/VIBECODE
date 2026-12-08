@@ -32,15 +32,6 @@ struct IsoStepPath {
 
 struct EncounterChoice {
     const char* label;
-    uint8_t     dc;          // 0 = auto-success (hidden from player)
-    int8_t      passHp;
-    int16_t     passGold;
-    int8_t      passTorch;
-    const char* passText;
-    int8_t      failHp;
-    int16_t     failGold;
-    int8_t      failTorch;
-    const char* failText;
 };
 
 struct EncounterDef {
@@ -53,11 +44,12 @@ struct EncounterOutcome {
     uint8_t     rawRoll    = 10;
     int8_t      bonus      = 0;
     int16_t     totalRoll  = 10;
-    uint8_t     dc         = 0;
+    uint8_t     dc         = 12;
     bool        success    = true;
     int8_t      hpDelta    = 0;
     int16_t     goldDelta  = 0;
     int8_t      torchDelta = 0;
+    int8_t      blockDelta = 0;
     const char* summary    = "";
 };
 

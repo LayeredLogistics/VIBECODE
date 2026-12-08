@@ -21,78 +21,78 @@ void copyName(char* dst, size_t dstSize, const char* src) {
     std::snprintf(dst, dstSize, "%s", (src != nullptr && src[0] != '\0') ? src : "Hero");
 }
 
+struct BlindOutcomeEntry {
+    int8_t      hpDelta;
+    int16_t     goldDelta;
+    int8_t      torchDelta;
+    int8_t      blockDelta;
+    const char* text;
+};
+
+constexpr BlindOutcomeEntry kCritSuccessPool[] = {
+    { 8,  35,  2, 4, "NAT 20 JACKPOT! +8 HP, +35G, +2 Torch, +4 BLK!"},
+    { 6,  45,  1, 3, "NAT 20 LEGEND! Found a hidden cellar stash: +6 HP, +45G, +1 Torch, +3 BLK!"},
+    {10,  25,  2, 5, "NAT 20 MIRACLE! Pure tavern glory: +10 HP, +25G, +2 Torch, +5 BLK!"}
+};
+
+constexpr BlindOutcomeEntry kSuccessPool[] = {
+    { 6,   0,  1, 0, "Unexpectedly refreshing! +6 HP and +1 Torch."},
+    { 0,  28,  0, 0, "Smooth move! Pocketed +28G from the cellar."},
+    { 0,  15,  0, 4, "Found a stout iron lid! +15G and +4 BLK."},
+    { 4,  18,  0, 0, "Lucky break! +4 HP and +18G."},
+    { 0,  10,  2, 0, "Scorched a fresh wick! +2 Torch and +10G."},
+    { 5,   0,  0, 3, "Liquid courage & grit! +5 HP and +3 BLK."},
+    { 0,  32,  0, 0, "Jackpot! Scooped up +32G in loose tavern coins."},
+    { 3,  12,  1, 2, "Solid hustle! +3 HP, +12G, +1 Torch, +2 BLK."}
+};
+
+constexpr BlindOutcomeEntry kFailPool[] = {
+    {-4,   0,  0, 0, "That backfired hard! -4 HP."},
+    {-2, -12,  0, 0, "Cellar shakedown! -2 HP and -12G."},
+    { 0,   0, -1, 0, "Damp draft snuffed your flame! -1 Torch."},
+    {-3,   0, -1, 0, "Slipped in stale stout! -3 HP and -1 Torch."},
+    { 0, -18,  0, 0, "Your coin pouch snagged on a nail! -18G."},
+    {-5,   8,  0, 0, "Took a nasty hit (-5 HP), but grabbed +8G anyway."},
+    {-3,  -8,  0, 2, "Bruised ego (-3 HP, -8G), but braced for +2 BLK."},
+    {-4,   0,  0, 0, "Violent cellar heartburn! -4 HP."}
+};
+
+constexpr BlindOutcomeEntry kCritFailPool[] = {
+    {-6, -20, -1, 0, "NAT 1 DISASTER! -6 HP, -20G, and -1 Torch!"},
+    {-7, -15,  0, 0, "NAT 1 CATASTROPHE! Face-planted into a keg: -7 HP, -15G!"},
+    {-5, -25, -1, 0, "NAT 1 FUMBLE! Dropped coins and torch: -5 HP, -25G, -1 Torch!"}
+};
+
 constexpr EncounterDef kEncounters[] = {
     {
         "SUSPICIOUS MYSTERY KEG",
-        "A glowing oak keg hisses in the corner. A chalk sign reads: 'DO NOT TAP (AGAIN).'",
-        {
-            {"CHUG IT", 12, 6, 0, 1, "Liquid courage! +6 HP and +1 Torch.",
-             -4, 0, 0, "Violent heartburn! -4 HP."},
-            {"SIPHON GOLD", 14, 0, 25, 0, "Fished out 25G of tipsy coins!",
-             -2, 0, 0, "Keg burped acid! -2 HP."},
-            {"LEAVE IT", 0, 0, 5, 0, "Smart move. Found 5G by the spigot.",
-             0, 0, 0, ""}
-        }
+        "A glowing oak keg hisses in the corner beside a chalk sign: 'DO NOT TAP (AGAIN).'",
+        {{"TAP SPIGOT"}, {"SHAKE KEG"}, {"INSPECT CHALK"}}
     },
     {
-        "TAX-AUDIT GOBLIN",
-        "A goblin in spectacles blocks the hall with a clipboard: 'Unreported tavern loot!'",
-        {
-            {"INTIMIDATE", 13, 0, 20, 0, "He drops his coin pouch (+20G) and flees!",
-             -3, -10, 0, "He fines you -10G and whacks your shin (-3 HP)."},
-            {"FORGE RECEIPT", 11, 0, 15, 0, "Approved! Tax refund of +15G!",
-             0, -12, 0, "Audit failed! Confiscated -12G."},
-            {"PAY BRIBE", 0, 0, -5, 1, "Paid 5G; he lends you a fresh torch (+1).",
-             0, 0, 0, ""}
-        }
+        "CELLAR INSPECTOR",
+        "A bespectacled figure blocks the archway with a clipboard and a brass bell.",
+        {{"SHOW HANDS"}, {"TALK FAST"}, {"REACH POCKET"}}
     },
     {
-        "SENTIENT MOP BUCKET",
-        "A soapy iron bucket growls at your boots, guarding a shiny cellar key.",
-        {
-            {"KICK BUCKET", 11, 0, 18, 0, "Splash! Grabbed +18G from the suds.",
-             -3, 0, 0, "Slipped hard on the stones! -3 HP."},
-            {"PET HANDLE", 13, 5, 10, 0, "It purrs! Healed +5 HP and +10G.",
-             -2, 0, 0, "It bit your thumb! -2 HP."},
-            {"STEP AROUND", 0, 2, 0, 0, "Caught your breath safely (+2 HP).",
-             0, 0, 0, ""}
-        }
+        "HUMMING IRON BUCKET",
+        "A soapy iron bucket vibrates on the flagstones beside a tarnished key.",
+        {{"NUDGE RIM"}, {"LIFT HANDLE"}, {"CIRCLE WIDE"}}
     },
     {
-        "CURSED BARSTOOL",
-        "A velvet barstool floats three inches off the flagstones, humming a sea shanty.",
-        {
-            {"TAKE A SEAT", 14, 8, 15, 0, "Best nap ever! +8 HP and +15G.",
-             -5, 0, 0, "It bucked you into a pillar! -5 HP."},
-            {"PRY VELVET", 12, 0, 22, 0, "Stash of +22G sewn under the cushion!",
-             0, 0, -1, "Static shock snuffs your torch (-1 Torch)."},
-            {"HUM ALONG", 0, 0, 0, 1, "The stool cheers up and brightens your torch (+1).",
-             0, 0, 0, ""}
-        }
+        "FLOATING BARSTOOL",
+        "A velvet barstool hovers three inches off the stones, humming a sea shanty.",
+        {{"TOUCH VELVET"}, {"SPIN SEAT"}, {"MATCH TUNE"}}
     },
     {
-        "ARCANE SLUDGE PIPE",
-        "A cracked brass pipe drips neon-green ale onto a pile of tavern tokens.",
-        {
-            {"SCOOP TOKENS", 13, 0, 30, 0, "Fast hands! Pocketed +30G!",
-             -4, 0, 0, "Sludge burned your sleeves! -4 HP."},
-            {"PATCH PIPE", 11, 4, 10, 1, "Heroic plumbing! +4 HP, +10G, +1 Torch.",
-             -2, 0, 0, "Pipe sprayed your face! -2 HP."},
-            {"KEEP WALKING", 0, 1, 0, 0, "No sludge on your boots (+1 HP).",
-             0, 0, 0, ""}
-        }
+        "DRIPPING BRASS PIPE",
+        "A cracked brass pipe leaks neon-green foam onto a pile of tavern tokens.",
+        {{"GRAB TOKENS"}, {"TURN VALVE"}, {"STEP OVER"}}
     },
     {
-        "SLEEPING OGRE BOUNCER",
-        "A massive ogre snores beside a velvet rope, clutching a glowing lantern.",
-        {
-            {"SWIPE LANTERN", 14, 0, 15, 2, "Yoinked +2 Torch and +15G!",
-             -5, 0, 0, "He swatted you in his sleep! -5 HP."},
-            {"PICKPOCKET", 12, 0, 25, 0, "Clean lift! +25G from his apron.",
-             -3, 0, 0, "He rolled onto your foot! -3 HP."},
-            {"TIPTOE PAST", 0, 0, 5, 0, "Snuck past and found 5G on the floor.",
-             0, 0, 0, ""}
-        }
+        "SNORING BOUNCER",
+        "A massive ogre snores beside a velvet rope, clutching a flickering lantern.",
+        {{"PULL ROPE"}, {"CHECK APRON"}, {"SLIP PAST"}}
     }
 };
 
@@ -109,7 +109,7 @@ bool ExplorationEngine::isWalkable(IsoTileType type) {
 }
 
 uint32_t ExplorationEngine::computeRoomSeed(uint32_t dailyWorldSeed, uint8_t floorNum, uint8_t roomNum) {
-    const uint32_t base = (dailyWorldSeed != 0U) ? dailyWorldSeed : 0x5A17BEEFUL;
+    const uint32_t base  = (dailyWorldSeed != 0U) ? dailyWorldSeed : 0x5A17BEEFUL;
     const uint32_t mixed = base ^ (static_cast<uint32_t>(floorNum) << 8) ^ static_cast<uint32_t>(roomNum);
     return (mixed != 0U) ? mixed : 0x5A17BEEFUL;
 }
@@ -327,35 +327,32 @@ EncounterOutcome ExplorationEngine::resolveChoice(const EncounterDef& enc,
                                                   uint8_t choiceIdx,
                                                   int8_t classD20Bonus,
                                                   uint32_t rollSeed) {
-    if (choiceIdx >= kEncounterChoiceCount) {
-        choiceIdx = kEncounterChoiceCount - 1U;
-    }
-    const EncounterChoice& ch = enc.choices[choiceIdx];
+    (void)enc;
+    uint32_t rng = ((rollSeed != 0U) ? rollSeed : 0x1337D20U) ^ (static_cast<uint32_t>(choiceIdx + 1U) * 0x9E3779B9UL);
 
     EncounterOutcome out{};
-    out.dc    = ch.dc;
-    out.bonus = classD20Bonus;
-
-    if (ch.dc == 0U) {
-        out.rawRoll    = 0;
-        out.totalRoll  = 0;
-        out.success    = true;
-        out.hpDelta    = ch.passHp;
-        out.goldDelta  = ch.passGold;
-        out.torchDelta = ch.passTorch;
-        out.summary    = ch.passText;
-        return out;
-    }
-
-    uint32_t rng  = (rollSeed != 0U) ? rollSeed : 0x1337D20U;
+    out.dc        = static_cast<uint8_t>(10U + (nextRng(rng) % 6U));  // Hidden DC 10..15
+    out.bonus     = classD20Bonus;
     out.rawRoll   = static_cast<uint8_t>(1U + (nextRng(rng) % 20U));
     out.totalRoll = static_cast<int16_t>(out.rawRoll) + static_cast<int16_t>(classD20Bonus);
-    out.success   = (out.rawRoll == 20U) || (out.rawRoll != 1U && out.totalRoll >= static_cast<int16_t>(ch.dc));
+    out.success   = (out.rawRoll == 20U) || (out.rawRoll != 1U && out.totalRoll >= static_cast<int16_t>(out.dc));
 
-    out.hpDelta    = out.success ? ch.passHp : ch.failHp;
-    out.goldDelta  = out.success ? ch.passGold : ch.failGold;
-    out.torchDelta = out.success ? ch.passTorch : ch.failTorch;
-    out.summary    = out.success ? ch.passText : ch.failText;
+    const BlindOutcomeEntry* picked = nullptr;
+    if (out.rawRoll == 20U) {
+        picked = &kCritSuccessPool[nextRng(rng) % (sizeof(kCritSuccessPool) / sizeof(kCritSuccessPool[0]))];
+    } else if (out.rawRoll == 1U) {
+        picked = &kCritFailPool[nextRng(rng) % (sizeof(kCritFailPool) / sizeof(kCritFailPool[0]))];
+    } else if (out.success) {
+        picked = &kSuccessPool[nextRng(rng) % (sizeof(kSuccessPool) / sizeof(kSuccessPool[0]))];
+    } else {
+        picked = &kFailPool[nextRng(rng) % (sizeof(kFailPool) / sizeof(kFailPool[0]))];
+    }
+
+    out.hpDelta    = picked->hpDelta;
+    out.goldDelta  = picked->goldDelta;
+    out.torchDelta = picked->torchDelta;
+    out.blockDelta = picked->blockDelta;
+    out.summary    = picked->text;
     return out;
 }
 

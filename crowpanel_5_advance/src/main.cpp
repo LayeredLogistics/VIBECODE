@@ -59,6 +59,7 @@ uint32_t g_rngCounter          = 1;
 int8_t   g_armedCardSlot       = -1;
 int8_t   g_activeTavernModal   = -1;
 uint8_t  g_bagCursor           = 0;
+uint8_t  g_equipCursor         = 0;
 uint8_t  g_sortModeIdx         = 0;
 bool     g_roomClearedRewarded = false;
 bool     g_heroSaveExists      = false;
@@ -555,6 +556,33 @@ uint8_t radiusFromTorchFuel(uint8_t fuel) {
     return 1U;
 }
 
+void syncHeroGearStats() {
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    if (g_room.entityCount > 0U) {
+        const uint16_t newMax = maxHpForActiveClass();
+        g_room.entities[0].maxHp = newMax;
+        if (g_room.entities[0].hp > newMax) g_room.entities[0].hp = newMax;
+    }
+    g_combatState.bonusDamage = permanentBonusDmg();
+    if (g_ui.mode() == sunkpint::ShellMode::kTavern) {
+        g_combatState.block = (t.bonusBlock > 0) ? static_cast<uint8_t>(t.bonusBlock) : 0U;
+    }
+    const uint8_t tCap = maxTorchFuel();
+    if (g_torchFuel > tCap) g_torchFuel = tCap;
+    g_torchRadius      = radiusFromTorchFuel(g_torchFuel);
+    g_room.torchRadius = g_torchRadius;
+    refreshTopBar();
+    refreshDungeonHud();
+}
+
+uint8_t equippedSlotCount() {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < sunkpint::kEquipSlotCount; ++i) {
+        if (g_vault.equippedAt(static_cast<sunkpint::EquipSlot>(i)) != nullptr) ++n;
+    }
+    return n;
+}
+
 bool isHeroNearTile(sunkpint::IsoTileType target) {
     if (g_room.entityCount == 0U || !g_room.entities[0].alive) return false;
     const uint8_t hCol = g_room.entities[0].col, hRow = g_room.entities[0].row;
@@ -931,6 +959,41 @@ void openMischiefModal() {
     g_ui.openTavernModal("TAVERN MISCHIEF", body, sunkpint::UiColors::kViolet, labels, enabled, 3U);
 }
 
+void openEquippedModal() {
+    g_activeTavernModal = 13;
+    const auto slot = static_cast<sunkpint::EquipSlot>(g_equipCursor % sunkpint::kEquipSlotCount);
+    const sunkpint::GearItem* cur = g_vault.equippedAt(slot);
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+
+    char stats[96];
+    if (cur != nullptr) {
+        sunkpint::GearVault::formatItemStats(*cur, stats, sizeof(stats));
+    } else {
+        std::snprintf(stats, sizeof(stats), "(Empty Slot)");
+    }
+
+    char body[420];
+    std::snprintf(body, sizeof(body),
+                  "LIVE STATS: MaxHP %u | DMG +%u | BLK +%d | d20 %+d | TRC %u\n"
+                  "EQUIPPED SLOTS (%u/8)  |  SELECTED: [%u/8 %s]\n\n"
+                  "%s\n%s",
+                  static_cast<unsigned>(maxHpForActiveClass()),
+                  static_cast<unsigned>(permanentBonusDmg()),
+                  static_cast<int>(t.bonusBlock > 0 ? t.bonusBlock : 0),
+                  static_cast<int>(d20BonusForActiveClass()),
+                  static_cast<unsigned>(maxTorchFuel()),
+                  static_cast<unsigned>(equippedSlotCount()),
+                  static_cast<unsigned>(g_equipCursor + 1U),
+                  sunkpint::GearVault::slotName(slot),
+                  (cur != nullptr) ? cur->name : "(Nothing Equipped)",
+                  stats);
+
+    const bool canUnequip = (cur != nullptr) && (g_vault.backpackCount() < sunkpint::kBackpackCapacity);
+    const char* labels[3] = {"UNEQUIP", "NEXT SLOT", "BACKPACK >"};
+    const bool enabled[3] = {canUnequip, true, true};
+    g_ui.openTavernModal("EQUIPPED (8 SLOTS)", body, sunkpint::UiColors::kEmerald, labels, enabled, 3U);
+}
+
 void openBackpackModal() {
     g_activeTavernModal = 10;
     const uint8_t count = g_vault.backpackCount();
@@ -940,21 +1003,23 @@ void openBackpackModal() {
     char body[420];
     if (count == 0U) {
         std::snprintf(body, sizeof(body),
-                      "GOLD: %luG Carried  |  %luG Vaulted (Safe)  |  TROPHIES: %u\n"
-                      "EQUIPPED BONUS: DMG %+d | HP %+d | BLK %+d | d20 %+d\n"
+                      "GOLD: %luG Carried | %luG Vaulted | TROPHIES: %u\n"
+                      "EQUIPPED (%u/8): DMG %+d | HP %+d | BLK %+d | d20 %+d | TRC %+d\n"
                       "BACKPACK: 0/%u  |  FOOTLOCKER: %u/%u (Safe)\n\n"
                       "Backpack is empty. Pry chests or slay bosses for gear!",
                       static_cast<unsigned long>(g_vault.carriedGold()),
                       static_cast<unsigned long>(g_vault.vaultedGold()),
                       static_cast<unsigned>(g_trophies),
+                      static_cast<unsigned>(equippedSlotCount()),
                       static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
                       static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
+                      static_cast<int>(t.bonusTorch),
                       static_cast<unsigned>(sunkpint::kBackpackCapacity),
                       static_cast<unsigned>(g_vault.footlockerCount()),
                       static_cast<unsigned>(sunkpint::kFootlockerCap));
-        const char* labels[3] = {"BANK ALL", nullptr, nullptr};
-        const bool enabled[3] = {g_vault.carriedGold() > 0U, false, false};
-        g_ui.openTavernModal("BACKPACK & VAULT", body, sunkpint::UiColors::kGold, labels, enabled, 1U);
+        const char* labels[3] = {"BANK ALL", "EQUIPPED >", nullptr};
+        const bool enabled[3] = {g_vault.carriedGold() > 0U, true, false};
+        g_ui.openTavernModal("BACKPACK & VAULT", body, sunkpint::UiColors::kGold, labels, enabled, 2U);
         return;
     }
 
@@ -963,20 +1028,20 @@ void openBackpackModal() {
     sunkpint::GearVault::formatItemStats(*item, stats, sizeof(stats));
     std::snprintf(body, sizeof(body),
                   "GOLD: %luG Carried | %luG Vaulted | TROPHIES: %u\n"
-                  "EQUIPPED: DMG %+d | HP %+d | BLK %+d | d20 %+d | LOCKER %u/%u\n\n"
+                  "EQUIPPED (%u/8): DMG %+d | HP %+d | BLK %+d | d20 %+d | TRC %+d\n\n"
                   "ITEM %u/%u: %s\n%s",
                   static_cast<unsigned long>(g_vault.carriedGold()),
                   static_cast<unsigned long>(g_vault.vaultedGold()),
                   static_cast<unsigned>(g_trophies),
+                  static_cast<unsigned>(equippedSlotCount()),
                   static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
                   static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
-                  static_cast<unsigned>(g_vault.footlockerCount()),
-                  static_cast<unsigned>(sunkpint::kFootlockerCap),
+                  static_cast<int>(t.bonusTorch),
                   static_cast<unsigned>(g_bagCursor + 1U), static_cast<unsigned>(count),
                   item->name, stats);
 
-    const char* labels[3] = {"EQUIP", "STASH", "NEXT >"};
-    const bool enabled[3] = {true, g_vault.footlockerCount() < sunkpint::kFootlockerCap, count > 1U};
+    const char* labels[3] = {"EQUIP", "STASH", (count > 1U) ? "NEXT >" : "EQUIPPED >"};
+    const bool enabled[3] = {true, g_vault.footlockerCount() < sunkpint::kFootlockerCap, true};
     g_ui.openTavernModal("BACKPACK & VAULT", body, sunkpint::UiColors::kGold, labels, enabled, 3U);
 }
 
@@ -1514,6 +1579,11 @@ void onShellEncounterChoice(uint8_t buttonIdx) {
     if (out.goldDelta > 0)      g_vault.addCarriedGold(static_cast<uint32_t>(out.goldDelta));
     else if (out.goldDelta < 0) g_vault.deductCarriedFlat(static_cast<uint32_t>(-out.goldDelta));
 
+    if (out.blockDelta > 0) {
+        const uint16_t nextBlk = static_cast<uint16_t>(g_combatState.block) + static_cast<uint16_t>(out.blockDelta);
+        g_combatState.block    = (nextBlk > 30U) ? 30U : static_cast<uint8_t>(nextBlk);
+    }
+
     int32_t nextTorch = static_cast<int32_t>(g_torchFuel) + out.torchDelta;
     const uint8_t tCap = maxTorchFuel();
     if (nextTorch < 1) nextTorch = 1;
@@ -1601,7 +1671,8 @@ void onShellTavernModalAction(uint8_t actionIdx) {
             openMischiefModal();
         }
     } else if (g_activeTavernModal == 10) {
-        if (g_vault.backpackCount() == 0U) {
+        const uint8_t count = g_vault.backpackCount();
+        if (count == 0U) {
             if (actionIdx == 0U) {
                 const uint32_t moved = g_vault.bankAllGold();
                 if (moved > 0U) {
@@ -1609,26 +1680,55 @@ void onShellTavernModalAction(uint8_t actionIdx) {
                     scheduleHeroSave();
                 }
                 if (g_audioReady) g_audio.playTestChime();
+                refreshTavernDockUi(); refreshTopBar();
+                openBackpackModal();
+            } else if (actionIdx == 1U) {
+                if (g_audioReady) g_audio.playTone(620, 40);
+                openEquippedModal();
             }
         } else if (actionIdx == 0U) {
             if (g_vault.equipFromBackpack(g_bagCursor)) {
-                if (g_room.entityCount > 0U) g_room.entities[0].maxHp = maxHpForActiveClass();
-                g_combatState.bonusDamage = permanentBonusDmg();
+                syncHeroGearStats();
                 scheduleHeroSave();
                 if (g_audioReady) g_audio.playTone(780, 50);
             }
+            refreshTavernDockUi();
+            openBackpackModal();
         } else if (actionIdx == 1U) {
             if (g_vault.moveToFootlocker(g_bagCursor)) {
                 g_tavern.addGossip("Stashed item in Tavern Footlocker.");
                 scheduleHeroSave();
                 if (g_audioReady) g_audio.playTone(660, 45);
             }
+            refreshTavernDockUi(); refreshTopBar();
+            openBackpackModal();
         } else if (actionIdx == 2U) {
-            g_bagCursor = static_cast<uint8_t>((g_bagCursor + 1U) % g_vault.backpackCount());
-            if (g_audioReady) g_audio.playTone(540, 30);
+            if (count > 1U) {
+                g_bagCursor = static_cast<uint8_t>((g_bagCursor + 1U) % count);
+                if (g_audioReady) g_audio.playTone(540, 30);
+                openBackpackModal();
+            } else {
+                if (g_audioReady) g_audio.playTone(620, 40);
+                openEquippedModal();
+            }
         }
-        refreshTavernDockUi(); refreshTopBar();
-        openBackpackModal();
+    } else if (g_activeTavernModal == 13) {
+        const auto slot = static_cast<sunkpint::EquipSlot>(g_equipCursor % sunkpint::kEquipSlotCount);
+        if (actionIdx == 0U) {
+            if (g_vault.unequipToBackpack(slot)) {
+                syncHeroGearStats();
+                scheduleHeroSave();
+                if (g_audioReady) g_audio.playTone(500, 45);
+            }
+            openEquippedModal();
+        } else if (actionIdx == 1U) {
+            g_equipCursor = static_cast<uint8_t>((g_equipCursor + 1U) % sunkpint::kEquipSlotCount);
+            if (g_audioReady) g_audio.playTone(540, 30);
+            openEquippedModal();
+        } else if (actionIdx == 2U) {
+            if (g_audioReady) g_audio.playTone(620, 40);
+            openBackpackModal();
+        }
     } else if (g_activeTavernModal == 11) {
         if (actionIdx > 2U || !g_vault.spendGold(sunkpint::kMischiefCostG)) return;
         const auto kind = static_cast<MeshProto::MischiefKind>(actionIdx);
@@ -1649,7 +1749,6 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         openMischiefModal();
     } else if (g_activeTavernModal == 12) {
         if (actionIdx == 0U) {
-            // Return safely to Surface with Trophy
             g_inContinuedDive      = false;
             g_reDiveDepth          = 0;
             g_trophyEarnedThisDive = false;
@@ -1662,7 +1761,6 @@ void onShellTavernModalAction(uint8_t actionIdx) {
             g_ui.setInspectorText("GLORIOUS RETURN!", "Returned to The Rusty Tankard\nwith your Leaderboard Trophy!");
             if (g_audioReady) g_audio.playTestChime();
         } else if (actionIdx == 1U && !g_reDiveUsedToday) {
-            // Keep Diving (1/day cap, exponential scaling active)
             g_reDiveUsedToday = true;
             g_inContinuedDive = true;
             g_reDiveDepth     = 1U;
@@ -1960,6 +2058,29 @@ const char* skipSpaces(const char* p) {
     return p;
 }
 
+void printGearToSerial() {
+    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
+    Serial.printf("[GEAR] Live Stats: MaxHP=%u | DMG=+%u | BLK=+%d | d20=%+d | TorchCap=%u (%u/8 slots)\n",
+                  static_cast<unsigned>(maxHpForActiveClass()),
+                  static_cast<unsigned>(permanentBonusDmg()),
+                  static_cast<int>(t.bonusBlock > 0 ? t.bonusBlock : 0),
+                  static_cast<int>(d20BonusForActiveClass()),
+                  static_cast<unsigned>(maxTorchFuel()),
+                  static_cast<unsigned>(equippedSlotCount()));
+    for (uint8_t i = 0; i < sunkpint::kEquipSlotCount; ++i) {
+        const auto slot = static_cast<sunkpint::EquipSlot>(i);
+        const sunkpint::GearItem* it = g_vault.equippedAt(slot);
+        if (it != nullptr) {
+            char st[96]; sunkpint::GearVault::formatItemStats(*it, st, sizeof(st));
+            Serial.printf("  [%u %s] %s | %s\n", static_cast<unsigned>(i + 1U),
+                          sunkpint::GearVault::slotName(slot), it->name, st);
+        } else {
+            Serial.printf("  [%u %s] (Empty)\n", static_cast<unsigned>(i + 1U),
+                          sunkpint::GearVault::slotName(slot));
+        }
+    }
+}
+
 void printBagToSerial() {
     Serial.printf("[VAULT] Carried=%luG | Vaulted=%luG | Trophies=%u | Bag=%u/%u | Locker=%u/%u\n",
                   static_cast<unsigned long>(g_vault.carriedGold()),
@@ -2168,6 +2289,11 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "SPLASH") && line[6] == '\0')  { showTitleSplash(); return; }
     if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
+    if (startsWithIgnoreCase(line, "GEAR") && line[4] == '\0')    {
+        printGearToSerial();
+        if (g_displayReady) openEquippedModal();
+        return;
+    }
     if (startsWithIgnoreCase(line, "TROPHY") && line[6] == '\0')  {
         syncDailyReDiveState();
         Serial.printf("[TROPHY] Trophies=%u | ReDiveUsedToday=%s | InReDive=%s (Depth %u) | Day=%lu\n",
@@ -2507,7 +2633,7 @@ void handleSerialCommand(char* line) {
         }
         return;
     }
-    Serial.println("[CLI] SPLASH | TROPHY | BOSSWIN | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | GEAR | TROPHY | BOSSWIN | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {
