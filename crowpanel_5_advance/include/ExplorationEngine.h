@@ -8,7 +8,7 @@ namespace sunkpint {
 
 class GameData;
 
-constexpr uint8_t kMaxPathSteps         = 16;
+constexpr uint8_t kMaxPathSteps         = 24;
 constexpr uint8_t kEncounterChoiceCount = 3;
 constexpr uint8_t kRoomsPerFloor        = 5;  // 4 standard rooms + Room 5 Boss Room
 constexpr uint8_t kMinDailyFloors       = 3;
@@ -56,6 +56,8 @@ struct EncounterOutcome {
 class ExplorationEngine {
 public:
     static bool isWalkable(IsoTileType type);
+    static bool isFloorSecret(IsoTileType type);
+    static bool isStepsTile(IsoTileType type);
 
     static uint32_t computeRoomSeed(uint32_t dailyWorldSeed, uint8_t floorNum, uint8_t roomNum);
     static bool     isBossRoom(uint8_t roomNum);

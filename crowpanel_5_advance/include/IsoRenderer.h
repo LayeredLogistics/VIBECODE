@@ -7,8 +7,8 @@ namespace sunkpint {
 
 struct MonsterDef;
 
-constexpr uint8_t    kIsoCols        = 5;
-constexpr uint8_t    kIsoRows        = 4;
+constexpr uint8_t    kIsoCols        = 7;
+constexpr uint8_t    kIsoRows        = 6;
 constexpr uint8_t    kIsoMaxEntities = 8;
 
 constexpr lv_coord_t kIsoCanvasW     = 792;
@@ -32,22 +32,26 @@ enum class HeroSpriteStyle : uint8_t {
 };
 
 enum class IsoTileType : uint8_t {
-    kFloor        = 0,
-    kWall         = 1,
-    kDoorClosed   = 2,
-    kDoorOpen     = 3,
-    kChestClosed  = 4,
-    kChestOpen    = 5,
-    kTrap         = 6,
-    kWetFloor     = 7,
-    kPit          = 8,
-    kAleStop      = 9,
-    kExplosiveKeg = 10,
-    kCrackedWall  = 11,
-    kScorched     = 12,
-    kDebris       = 13,
-    kShadyFence   = 14,
-    kScenery      = 15
+    kFloor           = 0,
+    kWall            = 1,   // Architectural Stone Pillar
+    kDoorClosed      = 2,   // Descending Stone Steps (Sealed/Guard)
+    kDoorOpen        = 3,   // Descending Stone Steps (Open)
+    kChestClosed     = 4,
+    kChestOpen       = 5,
+    kTrap            = 6,
+    kWetFloor        = 7,
+    kPit             = 8,   // Deep Chasm / Hole
+    kAleStop         = 9,
+    kExplosiveKeg    = 10,
+    kCrackedWall     = 11,
+    kScorched        = 12,
+    kDebris          = 13,
+    kShadyFence      = 14,
+    kScenery         = 15,
+    kWater           = 16,  // Water pool
+    kSecretFlagstone = 17,  // Cracked flagstone secret
+    kSecretRugGrate  = 18,  // Suspicious rug/grate secret
+    kSecretRunePlate = 19   // Rune pressure plate secret
 };
 
 enum class IsoVisibility : uint8_t {
@@ -111,6 +115,7 @@ struct IsoRoomState {
 
     IsoTileType   tiles[kIsoRows][kIsoCols];
     IsoVisibility vis[kIsoRows][kIsoCols];
+    bool          explored[kIsoRows][kIsoCols];
     IsoHighlight  highlights[kIsoRows][kIsoCols];
     IsoEntity     entities[kIsoMaxEntities];
 };
@@ -132,13 +137,17 @@ public:
     void setVisible(bool visible);
     bool isVisible() const;
 
+    void setPanOffset(int32_t panX, int32_t panY);
+    void resetPanOffset();
+    void updateCameraFollow(const IsoRoomState& room);
+
     void render(const IsoRoomState& room);
     void showPopup(uint8_t col, uint8_t row, const char* text, uint32_t colorHex);
     void triggerShake();
 
     static HeroSpriteStyle spriteStyleFromClassId(const char* classId);
-    static bool screenToTile(lv_coord_t localX, lv_coord_t localY, uint8_t& outCol, uint8_t& outRow);
-    static void tileToScreen(uint8_t col, uint8_t row, int32_t& outCx, int32_t& outCy);
+    bool screenToTile(lv_coord_t localX, lv_coord_t localY, uint8_t& outCol, uint8_t& outRow) const;
+    void tileToScreen(uint8_t col, uint8_t row, int32_t& outCx, int32_t& outCy) const;
 
     static void resetRoom(IsoRoomState& room);
     static void clearHighlights(IsoRoomState& room);
@@ -155,6 +164,7 @@ public:
 
 private:
     void clearBuffer(lv_color_t color);
+    void applyRadialTorchGlow(const IsoRoomState& room);
     void applyBiomeVignette(uint8_t floorNum);
     void putPixel(int32_t x, int32_t y, lv_color_t color);
     void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t color);
@@ -166,14 +176,14 @@ private:
                           int32_t depth, lv_color_t leftColor, lv_color_t rightColor);
 
     void drawTile(const IsoRoomState& room, uint8_t col, uint8_t row);
-    void drawTileProp(IsoTileType type, IsoVisibility vis, int32_t cx, int32_t cy);
+    void drawTileProp(IsoTileType type, bool isExplored, int32_t cx, int32_t cy);
     void drawFriendlySprite(const IsoEntity& entity, int32_t cx, int32_t cy);
     void drawFoeSprite(const IsoEntity& entity, int32_t cx, int32_t cy);
     void drawEntity(const IsoEntity& entity, IsoVisibility vis);
     void syncNameplates(const IsoRoomState& room);
 
-    static lv_color_t shadeForVisibility(lv_color_t base, IsoVisibility vis);
-    static void onCanvasClicked(lv_event_t* e);
+    static lv_color_t shadeForMemory(lv_color_t base, IsoVisibility vis, bool isExplored);
+    static void onCanvasEvent(lv_event_t* e);
     static void execShakeX(void* var, int32_t val);
     static void execPopupY(void* var, int32_t val);
     static void execPopupOpa(void* var, int32_t val);
@@ -187,6 +197,14 @@ private:
     lv_color_t*        canvasBuf_;
     IsoTileTapCallback onTileTap_;
     void*              userData_;
+    int32_t            camOffsetX_;
+    int32_t            camOffsetY_;
+    int32_t            panOffsetX_;
+    int32_t            panOffsetY_;
+    int32_t            dragLastX_;
+    int32_t            dragLastY_;
+    bool               dragging_;
+    bool               dragMoved_;
     bool               ready_;
 };
 
