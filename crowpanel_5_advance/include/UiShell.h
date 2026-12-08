@@ -10,11 +10,21 @@ namespace sunkpint {
 struct EncounterDef;
 struct EncounterOutcome;
 
-constexpr uint8_t kDockSlotCount = 4;
+constexpr uint8_t kDockSlotCount        = 4;
+constexpr uint8_t kTavernLandmarkCount  = 6;
 
 enum class ShellMode : uint8_t {
     kTavern  = 0,
     kDungeon = 1
+};
+
+enum class TavernLandmark : uint8_t {
+    kBarkeep        = 0,
+    kNoticeBoard    = 1,
+    kHeroAtTable    = 2,
+    kStorageTrunk   = 3,
+    kCellarStairs   = 4,
+    kCemeteryPlaque = 5
 };
 
 struct ShellCallbacks {
@@ -25,6 +35,7 @@ struct ShellCallbacks {
     void (*onDungeonAction)()                                 = nullptr;
     void (*onEncounterChoice)(uint8_t choiceIdx)              = nullptr;
     void (*onTavernSlotOpened)(uint8_t slotIdx)               = nullptr;
+    void (*onTavernLandmarkTapped)(TavernLandmark landmark)   = nullptr;
     void (*onTavernModalAction)(uint8_t actionIdx)            = nullptr;
     void (*onShameOpened)()                                   = nullptr;
     void (*onPayPenance)()                                    = nullptr;
@@ -94,6 +105,7 @@ public:
     ShellMode mode() const;
 
     void setActiveClass(const ClassDef* cls, uint8_t classIdx, uint8_t totalClasses);
+    void pulseBarkeepSpeech(const char* line = nullptr);
     void setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp);
     void setAvailableAp(uint8_t availableAp);
     void clearDockSelection();
@@ -159,6 +171,7 @@ public:
 private:
     void buildTopBar(lv_obj_t* scr);
     void buildStage(lv_obj_t* scr);
+    void buildTavernScene(lv_obj_t* scr);
     void buildDungeonHud();
     void buildRightPanel(lv_obj_t* scr);
     void buildBottomDock(lv_obj_t* scr);
@@ -169,6 +182,7 @@ private:
     void buildShameModal(lv_obj_t* scr);
 
     void applyModeVisuals();
+    void refreshTavernScene();
     void refreshStageViewport();
     void refreshDockCards();
     void refreshCornerStatsBubble();
@@ -181,7 +195,10 @@ private:
 
     static void execPillPulse(void* var, int32_t value);
     static void execBannerOpa(void* var, int32_t value);
+    static void execBarkeepBob(void* var, int32_t value);
+    static void execShimmerOpa(void* var, int32_t value);
     static void onBannerDone(lv_anim_t* anim);
+    static void onTavernLandmarkEvent(lv_event_t* e);
     static void onDockCardTapped(uint8_t slotIdx, void* userData);
     static void onDockPointerEvent(lv_event_t* e);
     static void onDockGestureEvent(lv_event_t* e);
@@ -225,6 +242,7 @@ private:
     bool           hasFrState_     = false;
     uint8_t        lastFloorNum_   = 1;
     uint8_t        lastRoomNum_    = 1;
+    uint8_t        tavernVisitSeq_ = 0;
     uint16_t       hudHp_          = 24;
     uint8_t        hudAp_          = 6;
     uint32_t       hudGold_        = 50;
@@ -255,6 +273,19 @@ private:
     lv_obj_t* lblRoleSeat_       = nullptr;
     lv_obj_t* lblVitals_         = nullptr;
     lv_obj_t* lblClock_          = nullptr;
+
+    lv_obj_t* tavernScene_       = nullptr;
+    lv_obj_t* tavernPatronA_     = nullptr;
+    lv_obj_t* tavernPatronB_     = nullptr;
+    lv_obj_t* tavernPropA_       = nullptr;
+    lv_obj_t* tavernPropB_       = nullptr;
+    lv_obj_t* barkeepBody_       = nullptr;
+    lv_obj_t* barkeepBubble_     = nullptr;
+    lv_obj_t* lblBarkeepBubble_  = nullptr;
+    lv_obj_t* heroTableSwatch_   = nullptr;
+    lv_obj_t* lblHeroTableName_  = nullptr;
+    lv_obj_t* landmarkBtn_[kTavernLandmarkCount]     = {nullptr};
+    lv_obj_t* landmarkShimmer_[kTavernLandmarkCount] = {nullptr};
 
     lv_obj_t* stage_             = nullptr;
     lv_obj_t* lblStageBanner_    = nullptr;
