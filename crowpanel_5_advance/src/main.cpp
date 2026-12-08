@@ -31,19 +31,19 @@
 
 namespace {
 
-constexpr uint32_t kHeartbeatIntervalMs  = 2000;
-constexpr uint32_t kClockIntervalMs      = 1000;
-constexpr uint32_t kConfigSaveDebounceMs = 2500;
-constexpr uint32_t kHeroSaveDebounceMs   = 3000;
-constexpr uint32_t kWorldSaveDebounceMs  = 4000;
-constexpr uint32_t kWalkStepIntervalMs   = 160;
+constexpr uint32_t kHeartbeatIntervalMs   = 2000;
+constexpr uint32_t kClockIntervalMs       = 1000;
+constexpr uint32_t kConfigSaveDebounceMs  = 2500;
+constexpr uint32_t kHeroSaveDebounceMs    = 3000;
+constexpr uint32_t kWorldSaveDebounceMs   = 4000;
+constexpr uint32_t kWalkStepIntervalMs    = 160;
 constexpr uint32_t kLowHpPulseIntervalMs = 4500;
-constexpr uint32_t kMsPerDay             = 86400000UL;
-constexpr uint8_t  kBaseMaxTorchFuel     = 8;
-constexpr uint8_t  kGreedVaultLossPct    = 25;
-constexpr uint32_t kFenceBagCostG        = 25;
-constexpr uint32_t kStrayCatCostG        = 5;
-constexpr size_t   kSerialCmdBufSize     = 160;
+constexpr uint32_t kMsPerDay              = 86400000UL;
+constexpr uint8_t  kBaseMaxTorchFuel      = 8;
+constexpr uint8_t  kGreedVaultLossPct     = 25;
+constexpr uint32_t kFenceBagCostG         = 25;
+constexpr uint32_t kStrayCatCostG         = 5;
+constexpr size_t   kSerialCmdBufSize      = 160;
 
 uint32_t g_nodeId              = 0;
 uint16_t g_seqNum              = 0;
@@ -421,11 +421,14 @@ void onNetFrameRx(const MeshProto::Frame& frame, void*) {
         MeshProto::MischiefCastPayload mc{}; std::memcpy(&mc, frame.payload, sizeof(mc));
         applyIncomingMischief(mc);
     }
+    if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
 }
 
 void onNetPortalSaved(void*) {
     g_ui.setMasterMode(g_config.isMaster());
+    if (g_config.isMaster()) { g_master.loadWorldState(g_storage); g_dailySeedPublished = false; refreshMasterWarRoomUi(); }
     refreshTopBar(); refreshDiagnosticsPanel(); refreshSplashFooterStatus();
+    if (g_audioReady) g_audio.playTestChime();
 }
 
 uint8_t maxApForActiveClass() {
@@ -1484,8 +1487,55 @@ void onShellTestAudio() { if (g_audioReady) g_audio.playTestChime(); }
 void onShellReloadFs()  { reloadAllFromFs(false); }
 
 void updateHeartbeatAndTelemetry() {
-    if (g_config.isMaster()) { serviceMasterDailyRollover(); refreshMasterWarRoomUi(); }
+    MeshProto::HeartbeatPayload hb{};
+    hb.role = static_cast<uint8_t>(MeshProto::NodeRole::CROWPANEL_HMI);
+    std::snprintf(hb.shortName, MeshProto::SHORT_NAME_LEN, "%s", g_config.isMaster() ? "MSTR" : "PLYR");
+    hb.uptimeSec   = millis() / 1000;
+    hb.radioTempC  = static_cast<int8_t>(temperatureRead());
+    hb.freeHeapKb  = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+    hb.freePsramKb = static_cast<uint16_t>(ESP.getFreePsram() / 1024);
+
+    MeshProto::Frame frame{}, verified{};
+    const size_t wireLen = MeshProto::packFrame(frame, MeshProto::MsgType::HEARTBEAT, g_nodeId, 0xFFFFFFFF, g_seqNum++, hb);
+    const bool ok = (wireLen > 0) && MeshProto::validateRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, verified);
+
+    if (g_coop.pruneStalePeers(millis()) && g_ui.mode() == sunkpint::ShellMode::kDungeon) {
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
+        if (g_isoReady) g_iso.render(g_room);
+    }
+
+    if (g_config.isMaster()) {
+        serviceMasterDailyRollover();
+        if (g_master.pruneStaleSeats(millis())) scheduleWorldSave();
+        const MeshProto::WorldStatePayload ws = g_master.buildWorldStatePayload();
+        if (g_netReady && g_net.status().mqttConnected)
+            g_net.publishPayload(MeshProto::MsgType::WORLD_STATE, 0xFFFFFFFF, g_seqNum++, ws, "frames");
+        refreshMasterWarRoomUi();
+    } else if (ok && g_netReady && g_net.status().mqttConnected) {
+        g_net.publishRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, "frames");
+        MeshProto::PlayerStatusPayload ps{};
+        const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
+        const bool inDungeon = (g_ui.mode() == sunkpint::ShellMode::kDungeon);
+        ps.seatId = (g_config.data().seatId >= 1U && g_config.data().seatId <= 8U) ? g_config.data().seatId : 1U;
+        ps.floorNum = inDungeon ? g_floorNum : 0U; ps.roomNum = g_roomNum; ps.strikes = g_shame.state().strikes;
+        ps.maxHp = maxHpForActiveClass(); ps.hp = (g_room.entityCount > 0U) ? g_room.entities[0].hp : ps.maxHp;
+        ps.totalGold = g_vault.totalGold();
+        ps.flags = (inDungeon ? sunkpint::kPlayerFlagInDungeon : 0U) |
+                   (g_shame.state().dunceCap ? sunkpint::kPlayerFlagDunceCap : 0U) |
+                   (g_partyDelveMode ? sunkpint::kPlayerFlagPartyDelve : 0U);
+        ps.heroCol = (g_room.entityCount > 0U) ? g_room.entities[0].col : 0U;
+        ps.heroRow = (g_room.entityCount > 0U) ? g_room.entities[0].row : 1U;
+        std::snprintf(ps.heroName, sizeof(ps.heroName), "%.15s", (cls != nullptr) ? cls->name : "Hero");
+        g_net.publishPayload(MeshProto::MsgType::PLAYER_STATUS, 0xFFFFFFFF, g_seqNum++, ps, "frames");
+    }
+
+    g_diag.uptimeSec = hb.uptimeSec; g_diag.seqNum = verified.header.seqNum;
+    g_diag.crcOk = ok; g_diag.freeHeapKb = hb.freeHeapKb; g_diag.freePsramKb = hb.freePsramKb;
+    if (g_ui.isDiagnosticsOpen()) refreshDiagnosticsPanel();
     refreshSplashFooterStatus();
+    Serial.printf("[CrowPanel 5.0] Node=0x%08lX | Role=%s | Seq=%u | NET=%s | PSRAM=%uKB\n",
+                  static_cast<unsigned long>(g_nodeId), g_config.roleName(),
+                  verified.header.seqNum, sunkpint::NetBridge::stateName(g_net.status().state), hb.freePsramKb);
 }
 
 bool startsWithIgnoreCase(const char* s, const char* p) {
@@ -1493,11 +1543,58 @@ bool startsWithIgnoreCase(const char* s, const char* p) {
     return true;
 }
 
+const char* skipSpaces(const char* p) { while (*p != '\0' && std::isspace(static_cast<unsigned char>(*p))) ++p; return p; }
+
 void handleSerialCommand(char* line) {
     while (*line != '\0' && std::isspace(static_cast<unsigned char>(*line))) ++line;
     size_t len = std::strlen(line);
     while (len > 0 && std::isspace(static_cast<unsigned char>(line[len - 1]))) line[--len] = '\0';
     if (len == 0) return;
+
+    if (startsWithIgnoreCase(line, "PORTAL") && line[6] == '\0') {
+        if (g_net.status().portalActive) g_net.stopPortal();
+        else g_net.startPortal();
+        refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
+        if (*arg == '\0') { g_net.logStatus(); return; }
+        const char* sp = std::strchr(arg, ' ');
+        sunkpint::AppConfigData& d = g_config.mutableData();
+        if (sp != nullptr) {
+            const size_t sLen = static_cast<size_t>(sp - arg);
+            std::snprintf(d.wifiSsid, sizeof(d.wifiSsid), "%.*s", static_cast<int>(sLen), arg);
+            std::snprintf(d.wifiPass, sizeof(d.wifiPass), "%s", skipSpaces(sp + 1));
+        } else {
+            std::snprintf(d.wifiSsid, sizeof(d.wifiSsid), "%s", arg);
+            d.wifiPass[0] = '\0';
+        }
+        const bool saved = g_fsMounted && g_config.save(g_storage);
+        Serial.printf("[WIFI] Set SSID='%s' -> /config.ini %s\n", d.wifiSsid, saved ? "SAVED" : "RAM ONLY");
+        g_net.reconnect();
+        refreshDiagnosticsPanel();
+        return;
+    }
+    if (startsWithIgnoreCase(line, "MQTT") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
+        const char* arg = skipSpaces(line + 4);
+        if (*arg == '\0') { g_net.logStatus(); return; }
+        const char* sp = std::strchr(arg, ' ');
+        sunkpint::AppConfigData& d = g_config.mutableData();
+        if (sp != nullptr) {
+            const size_t hLen = static_cast<size_t>(sp - arg);
+            std::snprintf(d.mqttHost, sizeof(d.mqttHost), "%.*s", static_cast<int>(hLen), arg);
+            const unsigned long p = std::strtoul(skipSpaces(sp + 1), nullptr, 10);
+            if (p >= 1UL && p <= 65535UL) d.mqttPort = static_cast<uint16_t>(p);
+        } else {
+            std::snprintf(d.mqttHost, sizeof(d.mqttHost), "%s", arg);
+        }
+        const bool saved = g_fsMounted && g_config.save(g_storage);
+        Serial.printf("[MQTT] Set Host='%s:%u' -> /config.ini %s\n", d.mqttHost, static_cast<unsigned>(d.mqttPort), saved ? "SAVED" : "RAM ONLY");
+        g_net.reconnect();
+        refreshDiagnosticsPanel();
+        return;
+    }
 
     if (startsWithIgnoreCase(line, "ULT") && line[3] == '\0')    { g_combatState.liquidCourage = 100U; triggerClassUltimate(); return; }
     if (startsWithIgnoreCase(line, "RESEED") && line[6] == '\0') { reloadAllFromFs(true); return; }
@@ -1508,7 +1605,7 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "LOOT") && line[4] == '\0')   { grantProceduralDrop(false); refreshTopBar(); return; }
     if (startsWithIgnoreCase(line, "SAVE") && line[4] == '\0')   { saveHeroNow(); return; }
     if (startsWithIgnoreCase(line, "WIPE") && line[4] == '\0')   { sunkpint::SaveManager::wipe(g_storage); syncActiveClassToUi(); return; }
-    Serial.println("[CLI] ULT | RESEED | DRAFT | GAMBLE | BELT | REST | LOOT | SAVE | WIPE");
+    Serial.println("[CLI] PORTAL | WIFI <ssid> <pass> | MQTT <host> <port> | ULT | RESEED | DRAFT | GAMBLE | BELT | REST | LOOT | SAVE | WIPE");
 }
 
 void pollSerialCli() {
@@ -1557,7 +1654,10 @@ void setup() {
         if (g_config.isMaster()) { g_master.loadWorldState(g_storage); g_dailySeed = g_master.buildDailySeedPayload(); refreshMasterWarRoomUi(); }
         refreshClockHud(); refreshDiagnosticsPanel(); showTitleSplash();
     }
-    Serial.printf("[CrowPanel 5.0] Goal 8.3 Boot OK (Class=%s)\n", g_gameData.classAt(g_activeClassIdx)->name);
+    updateHeartbeatAndTelemetry();
+    Serial.printf("[CrowPanel 5.0] Boot OK (FS=%d, Cfg=%d, Net=%d, Cards=%u, Deck=%u)\n",
+                  g_fsMounted ? 1 : 0, g_cfgLoaded ? 1 : 0, g_netReady ? 1 : 0,
+                  static_cast<unsigned>(g_gameData.cardCount()), static_cast<unsigned>(g_runDeckCount));
 }
 
 void loop() {
