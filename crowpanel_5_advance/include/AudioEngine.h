@@ -43,6 +43,12 @@ public:
     bool playDungeonDitty();
     bool playWoodKnock();
     bool playTromboneFail();
+    bool playNat20Fanfare();
+    bool playPitKillStinger();
+    bool playMimicAmbush();
+    bool playBoozeBlast();
+    bool playHeartbeatPulse();
+    bool playCatMeow();
     bool playWav(const char* path);
     bool playPcmMono(int16_t* samples, size_t sampleCount, uint32_t sampleRate, bool takeOwnership);
 

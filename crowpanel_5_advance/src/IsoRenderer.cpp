@@ -36,6 +36,17 @@ void copyStr(char* dst, size_t dstSize, const char* src) {
     std::snprintf(dst, dstSize, "%s", (src != nullptr) ? src : "");
 }
 
+uint32_t intentColorHex(EnemyIntent intent) {
+    switch (intent) {
+        case EnemyIntent::kAttack: return UiColors::kCrimson;
+        case EnemyIntent::kCharge: return UiColors::kGold;
+        case EnemyIntent::kHeal:   return UiColors::kEmerald;
+        case EnemyIntent::kPoison: return 0x8CE642;
+        case EnemyIntent::kSummon: return UiColors::kViolet;
+        default:                   return 0x7A748E;
+    }
+}
+
 }  // namespace
 
 IsoRenderer::IsoRenderer()
@@ -188,8 +199,8 @@ void IsoRenderer::triggerShake() {
 }
 
 bool IsoRenderer::screenToTile(lv_coord_t localX, lv_coord_t localY, uint8_t& outCol, uint8_t& outRow) {
-    const float fx   = static_cast<float>(localX - kOriginX) / static_cast<float>(kTileHalfW);
-    const float fy   = static_cast<float>(localY - kOriginY) / static_cast<float>(kTileHalfH);
+    const float fx    = static_cast<float>(localX - kOriginX) / static_cast<float>(kTileHalfW);
+    const float fy    = static_cast<float>(localY - kOriginY) / static_cast<float>(kTileHalfH);
     const int32_t col = static_cast<int32_t>(std::floor(0.5f * (fx + fy) + 0.5f));
     const int32_t row = static_cast<int32_t>(std::floor(0.5f * (fy - fx) + 0.5f));
     if (col < 0 || col >= kIsoCols || row < 0 || row >= kIsoRows) return false;
@@ -204,12 +215,15 @@ void IsoRenderer::tileToScreen(uint8_t col, uint8_t row, int32_t& outCx, int32_t
 }
 
 void IsoRenderer::resetRoom(IsoRoomState& room) {
-    room.floorNum    = 1;
-    room.roomNum     = 1;
-    room.torchRadius = 2;
-    room.selectedCol = -1;
-    room.selectedRow = -1;
-    room.entityCount = 0;
+    room.floorNum      = 1;
+    room.roomNum       = 1;
+    room.torchRadius   = 2;
+    room.selectedCol   = -1;
+    room.selectedRow   = -1;
+    room.entityCount   = 0;
+    room.sceneryTapped = false;
+    room.fenceUsed     = false;
+    room.catAdopted    = false;
     for (uint8_t r = 0; r < kIsoRows; ++r) {
         for (uint8_t c = 0; c < kIsoCols; ++c) {
             room.tiles[r][c]      = IsoTileType::kFloor;
@@ -245,8 +259,8 @@ void IsoRenderer::updateFogOfWar(IsoRoomState& room, uint8_t originCol, uint8_t 
 void IsoRenderer::buildCellarDemoRoom(IsoRoomState& room, const char* heroName, uint16_t heroHp,
                                       const MonsterDef* mobA, const MonsterDef* mobB) {
     resetRoom(room);
-    room.tiles[0][2] = IsoTileType::kWall;
-    room.tiles[2][1] = IsoTileType::kWall;
+    room.tiles[0][2] = IsoTileType::kCrackedWall;
+    room.tiles[2][1] = IsoTileType::kExplosiveKeg;
     room.tiles[0][4] = IsoTileType::kChestClosed;
     room.tiles[1][4] = IsoTileType::kDoorClosed;
     room.tiles[2][2] = IsoTileType::kTrap;
@@ -255,27 +269,24 @@ void IsoRenderer::buildCellarDemoRoom(IsoRoomState& room, const char* heroName, 
     room.tiles[3][4] = IsoTileType::kAleStop;
 
     IsoEntity& hero = room.entities[room.entityCount++];
-    hero.kind       = IsoEntityKind::kHero;
-    hero.col = 0; hero.row = 1;
-    hero.hp  = (heroHp > 0U) ? heroHp : 24U;
-    hero.maxHp = hero.hp;
+    hero.kind = IsoEntityKind::kHero; hero.col = 0; hero.row = 1;
+    hero.hp = (heroHp > 0U) ? heroHp : 24U; hero.maxHp = hero.hp;
     hero.accentHex = UiColors::kArcane;
     copyStr(hero.name, sizeof(hero.name), (heroName && heroName[0]) ? heroName : "Hero");
 
     IsoEntity& foe1 = room.entities[room.entityCount++];
-    foe1.kind       = (mobA && mobA->isBoss) ? IsoEntityKind::kBoss : IsoEntityKind::kMonster;
+    foe1.kind = (mobA && mobA->isBoss) ? IsoEntityKind::kBoss : IsoEntityKind::kMonster;
     foe1.col = 3; foe1.row = 1;
-    foe1.hp  = mobA ? mobA->maxHp : 15U;
-    foe1.maxHp = foe1.hp;
-    foe1.accentHex = UiColors::kCrimson;
+    foe1.hp = mobA ? mobA->maxHp : 15U; foe1.maxHp = foe1.hp;
+    foe1.accentHex = UiColors::kCrimson; foe1.intent = EnemyIntent::kAttack; foe1.intentVal = 4;
     copyStr(foe1.name, sizeof(foe1.name), mobA ? mobA->name : "Goblin Bouncer");
 
     IsoEntity& foe2 = room.entities[room.entityCount++];
-    foe2.kind       = (mobB && mobB->isBoss) ? IsoEntityKind::kBoss : IsoEntityKind::kMonster;
+    foe2.kind = (mobB && mobB->isBoss) ? IsoEntityKind::kBoss : IsoEntityKind::kMonster;
     foe2.col = 3; foe2.row = 3;
-    foe2.hp  = mobB ? mobB->maxHp : 18U;
-    foe2.maxHp = foe2.hp;
+    foe2.hp = mobB ? mobB->maxHp : 18U; foe2.maxHp = foe2.hp;
     foe2.accentHex = (foe2.kind == IsoEntityKind::kBoss) ? UiColors::kViolet : 0xD97724;
+    foe2.intent = EnemyIntent::kPoison; foe2.intentVal = 3;
     copyStr(foe2.name, sizeof(foe2.name), mobB ? mobB->name : "Mimic Keg");
 
     updateFogOfWar(room, hero.col, hero.row);
@@ -283,17 +294,34 @@ void IsoRenderer::buildCellarDemoRoom(IsoRoomState& room, const char* heroName, 
 
 const char* IsoRenderer::tileTypeName(IsoTileType type) {
     switch (type) {
-        case IsoTileType::kWall:        return "Stone Pillar";
-        case IsoTileType::kDoorClosed:  return "Cellar Door (Closed)";
-        case IsoTileType::kDoorOpen:    return "Cellar Door (Open)";
-        case IsoTileType::kChestClosed: return "Loot Chest (Sealed)";
-        case IsoTileType::kChestOpen:   return "Loot Chest (Looted)";
-        case IsoTileType::kTrap:        return "Spike Pressure Plate";
-        case IsoTileType::kWetFloor:    return "Slick Ale Spill";
-        case IsoTileType::kPit:         return "Bottomless Sump Pit";
-        case IsoTileType::kAleStop:     return "Ale Stop Keg Shrine";
+        case IsoTileType::kWall:         return "Stone Pillar";
+        case IsoTileType::kCrackedWall:  return "Cracked Secret Wall";
+        case IsoTileType::kExplosiveKeg: return "High-Proof Explosive Keg";
+        case IsoTileType::kScorched:     return "Scorched Flagstone";
+        case IsoTileType::kDebris:       return "Splintered Debris";
+        case IsoTileType::kShadyFence:   return "The Shady Fence";
+        case IsoTileType::kScenery:      return "Cellar Chalkboard";
+        case IsoTileType::kDoorClosed:   return "Cellar Door (Closed)";
+        case IsoTileType::kDoorOpen:     return "Cellar Door (Open)";
+        case IsoTileType::kChestClosed:  return "Loot Chest (Sealed)";
+        case IsoTileType::kChestOpen:    return "Loot Chest (Looted)";
+        case IsoTileType::kTrap:         return "Spike Pressure Plate";
+        case IsoTileType::kWetFloor:     return "Slick Ale Spill";
+        case IsoTileType::kPit:          return "Bottomless Sump Pit";
+        case IsoTileType::kAleStop:      return "Ale Stop Keg Shrine";
         case IsoTileType::kFloor:
-        default:                        return "Cellar Flagstone";
+        default:                         return "Cellar Flagstone";
+    }
+}
+
+const char* IsoRenderer::intentName(EnemyIntent intent) {
+    switch (intent) {
+        case EnemyIntent::kAttack: return "ATK";
+        case EnemyIntent::kCharge: return "CHARGE";
+        case EnemyIntent::kHeal:   return "HEAL";
+        case EnemyIntent::kPoison: return "POISON";
+        case EnemyIntent::kSummon: return "SUMMON";
+        default:                   return "IDLE";
     }
 }
 
@@ -398,7 +426,7 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
                            shadeForVisibility(lv_color_hex(UiColors::kBorderIron), vis));
         return;
     }
-    if (type == IsoTileType::kWall) {
+    if (type == IsoTileType::kWall || type == IsoTileType::kCrackedWall) {
         const int32_t topY = cy - kWallRise;
         fillIsoExtrusion(cx, topY, kTileHalfW - 2, kTileHalfH - 1, kWallRise + kTileDepth,
                          shadeForVisibility(lv_color_hex(kWallLeftHex), vis),
@@ -407,6 +435,12 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
                     shadeForVisibility(lv_color_hex(kWallTopHex), vis));
         drawDiamondOutline(cx, topY, kTileHalfW - 2, kTileHalfH - 1,
                            shadeForVisibility(lv_color_hex(0x746C8E), vis));
+        if (type == IsoTileType::kCrackedWall) {
+            const lv_color_t crack = shadeForVisibility(lv_color_hex(UiColors::kGold), vis);
+            drawLine(cx - 12, topY - 4, cx + 2, topY + 6, crack);
+            drawLine(cx + 2, topY + 6, cx - 6, topY + 18, crack);
+            drawLine(cx + 2, topY + 6, cx + 14, topY + 14, crack);
+        }
         return;
     }
 
@@ -449,11 +483,33 @@ void IsoRenderer::drawTileProp(IsoTileType type, IsoVisibility vis, int32_t cx, 
     if (type == IsoTileType::kWetFloor) {
         fillDiamond(cx, cy, 34, 14, shadeForVisibility(lv_color_hex(0x286D8F), vis));
         fillDiamond(cx - 6, cy - 2, 14, 6, shadeForVisibility(lv_color_hex(UiColors::kArcane), vis));
+    } else if (type == IsoTileType::kScorched) {
+        fillDiamond(cx, cy, 30, 12, shadeForVisibility(lv_color_hex(0x161114), vis));
+        fillDiamond(cx + 4, cy - 1, 12, 5, shadeForVisibility(lv_color_hex(0x3B1D14), vis));
+    } else if (type == IsoTileType::kDebris) {
+        const lv_color_t wd = shadeForVisibility(lv_color_hex(0x6E4726), vis);
+        fillRect(cx - 14, cy - 3, 12, 4, wd);
+        fillRect(cx + 2, cy - 6, 10, 4, wd);
+        fillRect(cx - 4, cy + 2, 14, 3, shadeForVisibility(lv_color_hex(0x472D18), vis));
     } else if (type == IsoTileType::kTrap) {
         fillDiamond(cx, cy, 24, 10, shadeForVisibility(lv_color_hex(0x524C61), vis));
         const lv_color_t sp = shadeForVisibility(lv_color_hex(0xE2DFEE), vis);
         fillRect(cx - 11, cy - 6, 4, 7, sp); fillRect(cx + 7, cy - 6, 4, 7, sp);
         fillRect(cx - 2, cy - 10, 4, 7, sp); fillRect(cx - 2, cy + 1, 4, 7, sp);
+    } else if (type == IsoTileType::kExplosiveKeg) {
+        fillRect(cx - 12, cy - 22, 24, 22, shadeForVisibility(lv_color_hex(0x8A2525), vis));
+        fillRect(cx - 13, cy - 19, 26, 3, shadeForVisibility(lv_color_hex(UiColors::kGold), vis));
+        fillRect(cx - 13, cy - 6, 26, 3, shadeForVisibility(lv_color_hex(UiColors::kGold), vis));
+        fillCircle(cx, cy - 25, 4, shadeForVisibility(lv_color_hex(0xFF8C24), vis));
+    } else if (type == IsoTileType::kShadyFence) {
+        fillRect(cx - 14, cy - 24, 28, 24, shadeForVisibility(lv_color_hex(0x3A244A), vis));
+        fillCircle(cx, cy - 28, 7, shadeForVisibility(lv_color_hex(0x22142E), vis));
+        fillRect(cx - 10, cy - 10, 20, 6, shadeForVisibility(lv_color_hex(UiColors::kGold), vis));
+    } else if (type == IsoTileType::kScenery) {
+        fillRect(cx - 12, cy - 24, 24, 18, shadeForVisibility(lv_color_hex(0x262936), vis));
+        fillRect(cx - 13, cy - 25, 26, 2, shadeForVisibility(lv_color_hex(0x7A4B24), vis));
+        fillRect(cx - 8, cy - 19, 16, 2, shadeForVisibility(lv_color_hex(0xDCD8C8), vis));
+        fillRect(cx - 8, cy - 14, 11, 2, shadeForVisibility(lv_color_hex(0xDCD8C8), vis));
     } else if (type == IsoTileType::kChestClosed || type == IsoTileType::kChestOpen) {
         const lv_color_t wood  = shadeForVisibility(lv_color_hex(0x7A4B24), vis);
         const lv_color_t brass = shadeForVisibility(lv_color_hex(UiColors::kGold), vis);
@@ -482,17 +538,28 @@ void IsoRenderer::drawTileProp(IsoTileType type, IsoVisibility vis, int32_t cx, 
 
 void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
     if (!entity.alive) return;
-    const bool isFriendly = (entity.kind == IsoEntityKind::kHero || entity.kind == IsoEntityKind::kAlly);
+    const bool isFriendly = (entity.kind == IsoEntityKind::kHero ||
+                             entity.kind == IsoEntityKind::kAlly ||
+                             entity.kind == IsoEntityKind::kCat);
     if (!isFriendly && vis != IsoVisibility::kLit) return;
 
     int32_t cx = 0, cy = 0;
     tileToScreen(entity.col, entity.row, cx, cy);
-    fillDiamond(cx, cy + 3, 22, 9, lv_color_hex(0x0A0810));
+    fillDiamond(cx, cy + 3, (entity.kind == IsoEntityKind::kCat) ? 14 : 22, 9, lv_color_hex(0x0A0810));
 
     const lv_color_t accent = lv_color_hex(entity.accentHex);
     const lv_color_t dark   = lv_color_mix(accent, lv_color_black(), 120);
     const lv_color_t light  = lv_color_mix(accent, lv_color_white(), 180);
     const bool isBoss       = (entity.kind == IsoEntityKind::kBoss);
+
+    if (entity.kind == IsoEntityKind::kCat) {
+        fillRect(cx - 8, cy - 12, 16, 11, lv_color_hex(0xE68A2E));
+        fillCircle(cx + 6, cy - 14, 5, lv_color_hex(0xF5A442));
+        fillRect(cx + 3, cy - 21, 3, 4, lv_color_hex(0xE68A2E));
+        fillRect(cx + 8, cy - 21, 3, 4, lv_color_hex(0xE68A2E));
+        drawLine(cx - 8, cy - 8, cx - 14, cy - 16, lv_color_hex(0xE68A2E));
+        return;
+    }
 
     if (isFriendly) {
         fillRect(cx - 11, cy - 24, 22, 24, dark);
@@ -522,6 +589,19 @@ void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
         fillRect(cx - barW / 2 + 1, barY + 1, std::min(fillW, barW - 2), 4,
                  lv_color_hex(isFriendly ? UiColors::kEmerald : UiColors::kCrimson));
     }
+
+    // Telegraphed Enemy Intent pip above HP bar
+    if (!isFriendly && entity.intent != EnemyIntent::kNone) {
+        fillDiamond(cx, barY - 6, 5, 4, lv_color_hex(intentColorHex(entity.intent)));
+    }
+
+    // Status effect dots right of HP bar
+    int32_t dotX = cx + barW / 2 + 3;
+    if (entity.statusMask & kStatusBurning)  { fillRect(dotX, barY + 1, 4, 4, lv_color_hex(0xFF6B24)); dotX += 5; }
+    if (entity.statusMask & kStatusPoisoned) { fillRect(dotX, barY + 1, 4, 4, lv_color_hex(0x8CE642)); dotX += 5; }
+    if (entity.statusMask & kStatusStunned)  { fillRect(dotX, barY + 1, 4, 4, lv_color_hex(UiColors::kGold)); dotX += 5; }
+    if (entity.statusMask & kStatusMarked)   { fillRect(dotX, barY + 1, 4, 4, lv_color_hex(UiColors::kViolet)); dotX += 5; }
+    if (entity.statusMask & kStatusTipsy)    { fillRect(dotX, barY + 1, 4, 4, lv_color_hex(UiColors::kArcane)); }
 }
 
 lv_color_t IsoRenderer::shadeForVisibility(lv_color_t base, IsoVisibility vis) {

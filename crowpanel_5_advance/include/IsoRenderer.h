@@ -15,17 +15,30 @@ constexpr uint8_t    kIsoMaxEntities = 8;
 constexpr lv_coord_t kIsoCanvasW     = 792;
 constexpr lv_coord_t kIsoCanvasH     = 308;
 
+// Lightweight IsoEntity status effect bitmask (Goal 8.1)
+constexpr uint8_t kStatusTipsy    = (1U << 0);
+constexpr uint8_t kStatusBurning  = (1U << 1);
+constexpr uint8_t kStatusPoisoned = (1U << 2);
+constexpr uint8_t kStatusStunned  = (1U << 3);
+constexpr uint8_t kStatusMarked   = (1U << 4);
+
 enum class IsoTileType : uint8_t {
-    kFloor       = 0,
-    kWall        = 1,
-    kDoorClosed  = 2,
-    kDoorOpen    = 3,
-    kChestClosed = 4,
-    kChestOpen   = 5,
-    kTrap        = 6,
-    kWetFloor    = 7,
-    kPit         = 8,
-    kAleStop     = 9
+    kFloor        = 0,
+    kWall         = 1,
+    kDoorClosed   = 2,
+    kDoorOpen     = 3,
+    kChestClosed  = 4,
+    kChestOpen    = 5,
+    kTrap         = 6,
+    kWetFloor     = 7,
+    kPit          = 8,
+    kAleStop      = 9,
+    kExplosiveKeg = 10,
+    kCrackedWall  = 11,
+    kScorched     = 12,
+    kDebris       = 13,
+    kShadyFence   = 14,
+    kScenery      = 15
 };
 
 enum class IsoVisibility : uint8_t {
@@ -47,28 +60,44 @@ enum class IsoEntityKind : uint8_t {
     kHero    = 1,
     kMonster = 2,
     kBoss    = 3,
-    kAlly    = 4
+    kAlly    = 4,
+    kCat     = 5
+};
+
+enum class EnemyIntent : uint8_t {
+    kNone   = 0,
+    kAttack = 1,
+    kCharge = 2,
+    kHeal   = 3,
+    kPoison = 4,
+    kSummon = 5
 };
 
 struct IsoEntity {
-    IsoEntityKind kind      = IsoEntityKind::kNone;
-    uint8_t       col       = 0;
-    uint8_t       row       = 0;
-    uint16_t      hp        = 10;
-    uint16_t      maxHp     = 10;
-    uint32_t      accentHex = 0x4DA3FF;
-    bool          dunceCap  = false;
-    bool          alive     = true;
-    char          name[24]  = "";
+    IsoEntityKind kind       = IsoEntityKind::kNone;
+    uint8_t       col        = 0;
+    uint8_t       row        = 0;
+    uint16_t      hp         = 10;
+    uint16_t      maxHp      = 10;
+    uint32_t      accentHex  = 0x4DA3FF;
+    uint8_t       statusMask = 0;
+    EnemyIntent   intent     = EnemyIntent::kNone;
+    uint8_t       intentVal  = 0;
+    bool          dunceCap   = false;
+    bool          alive      = true;
+    char          name[24]   = "";
 };
 
 struct IsoRoomState {
-    uint8_t       floorNum    = 1;
-    uint8_t       roomNum     = 1;
-    uint8_t       torchRadius = 2;
-    int8_t        selectedCol = -1;
-    int8_t        selectedRow = -1;
-    uint8_t       entityCount = 0;
+    uint8_t       floorNum      = 1;
+    uint8_t       roomNum       = 1;
+    uint8_t       torchRadius   = 2;
+    int8_t        selectedCol   = -1;
+    int8_t        selectedRow   = -1;
+    uint8_t       entityCount   = 0;
+    bool          sceneryTapped = false;
+    bool          fenceUsed     = false;
+    bool          catAdopted    = false;
 
     IsoTileType   tiles[kIsoRows][kIsoCols];
     IsoVisibility vis[kIsoRows][kIsoCols];
@@ -110,6 +139,7 @@ public:
                                     const MonsterDef* mobB);
 
     static const char* tileTypeName(IsoTileType type);
+    static const char* intentName(EnemyIntent intent);
     static int8_t findEntityAt(const IsoRoomState& room, uint8_t col, uint8_t row);
 
 private:
