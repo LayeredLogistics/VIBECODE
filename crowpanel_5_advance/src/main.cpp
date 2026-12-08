@@ -39,6 +39,7 @@ constexpr uint32_t kWorldSaveDebounceMs  = 4000;
 constexpr uint32_t kWalkStepIntervalMs   = 160;
 constexpr uint32_t kMsPerDay             = 86400000UL;
 constexpr uint8_t  kBaseMaxTorchFuel     = 8;
+constexpr uint8_t  kGreedVaultLossPct    = 25;
 constexpr size_t   kSerialCmdBufSize     = 160;
 
 uint32_t g_nodeId              = 0;
@@ -68,6 +69,14 @@ uint32_t g_heroSaveRequestMs   = 0;
 bool     g_worldSavePending    = false;
 uint32_t g_worldSaveRequestMs  = 0;
 bool     g_dailySeedPublished  = false;
+
+// Goal 7.2c: Leaderboard Trophies & 1-per-day Continued Re-Dive state
+uint16_t g_trophies             = 0;
+uint32_t g_reDiveDayStamp       = 0;
+bool     g_reDiveUsedToday      = false;
+bool     g_inContinuedDive      = false;
+uint8_t  g_reDiveDepth          = 0;
+bool     g_trophyEarnedThisDive = false;
 
 MeshProto::DailySeedPayload g_dailySeed{
     0UL, 0x5A17BEEFUL, sunkpint::kMinDailyFloors, sunkpint::kRoomsPerFloor, 2U,
@@ -122,6 +131,7 @@ void scheduleHeroSave();
 void scheduleWorldSave();
 void triggerHeroKnockout();
 void applyShellModeHooks(sunkpint::ShellMode mode);
+void breachToNextRoom(bool allowEncounter);
 
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
@@ -144,6 +154,18 @@ uint32_t currentQuotaDayStamp() {
         }
     }
     return 1UL + (millis() / kMsPerDay);
+}
+
+void syncDailyReDiveState() {
+    const uint32_t stamp = currentQuotaDayStamp();
+    if (g_reDiveDayStamp != stamp) {
+        g_reDiveDayStamp       = stamp;
+        g_reDiveUsedToday      = false;
+        g_inContinuedDive      = false;
+        g_reDiveDepth          = 0;
+        g_trophyEarnedThisDive = false;
+        scheduleHeroSave();
+    }
 }
 
 void publishMasterDailySeed() {
@@ -436,11 +458,16 @@ void onNetFrameRx(const MeshProto::Frame& frame, void*) {
                                  (ds.dayStamp != g_dailySeed.dayStamp);
             g_dailySeed = ds;
             if (changed) {
+                g_reDiveUsedToday      = false;
+                g_inContinuedDive      = false;
+                g_reDiveDepth          = 0;
+                g_trophyEarnedThisDive = false;
                 g_tavern.addGossip("Daily Cellar synced: %u Flrs, Tav/%u!",
                                    static_cast<unsigned>(ds.totalFloors),
                                    static_cast<unsigned>(ds.tavernInterval));
                 refreshTavernDockUi();
                 refreshDungeonHud();
+                scheduleHeroSave();
                 Serial.printf("[DAILY] Synced Master seed=0x%08lX (day=%lu, flrs=%u, tav/%u)\n",
                               static_cast<unsigned long>(ds.dailyWorldSeed),
                               static_cast<unsigned long>(ds.dayStamp),
@@ -590,17 +617,23 @@ bool saveHeroNow() {
 
     const sunkpint::ClassDef* cls = g_gameData.classAt(g_activeClassIdx);
     std::snprintf(snap->classId, sizeof(snap->classId), "%s", (cls != nullptr) ? cls->id : "keg_knight");
-    snap->floorNum       = g_floorNum;
-    snap->roomNum        = g_roomNum;
-    snap->torchFuel      = g_torchFuel;
-    snap->heroHp         = (g_room.entityCount > 0U) ? g_room.entities[0].hp : maxHpForActiveClass();
-    snap->heroWakeHp     = g_heroWakeHp;
-    snap->carriedGold    = g_vault.carriedGold();
-    snap->vaultedGold    = g_vault.vaultedGold();
-    snap->activeBounty   = g_tavern.activeBountyIdx();
-    snap->bountyProgress = g_tavern.bountyProgress();
-    snap->forgeBonusDmg  = g_tavern.forgeBonusDmg();
-    snap->shame          = g_shame.state();
+    snap->floorNum             = g_floorNum;
+    snap->roomNum              = g_roomNum;
+    snap->torchFuel            = g_torchFuel;
+    snap->heroHp               = (g_room.entityCount > 0U) ? g_room.entities[0].hp : maxHpForActiveClass();
+    snap->heroWakeHp           = g_heroWakeHp;
+    snap->carriedGold          = g_vault.carriedGold();
+    snap->vaultedGold          = g_vault.vaultedGold();
+    snap->activeBounty         = g_tavern.activeBountyIdx();
+    snap->bountyProgress       = g_tavern.bountyProgress();
+    snap->forgeBonusDmg        = g_tavern.forgeBonusDmg();
+    snap->trophies             = g_trophies;
+    snap->reDiveDayStamp       = g_reDiveDayStamp;
+    snap->reDiveUsedToday      = g_reDiveUsedToday;
+    snap->inContinuedDive      = g_inContinuedDive;
+    snap->reDiveDepth          = g_reDiveDepth;
+    snap->trophyEarnedThisDive = g_trophyEarnedThisDive;
+    snap->shame                = g_shame.state();
 
     for (uint8_t i = 0; i < sunkpint::kEquipSlotCount; ++i) {
         const sunkpint::GearItem* eq = g_vault.equippedAt(static_cast<sunkpint::EquipSlot>(i));
@@ -680,8 +713,15 @@ void rebuildDungeonHand() {
 void refreshDungeonHud() {
     if (!g_displayReady) return;
     const bool isBoss = sunkpint::ExplorationEngine::isBossRoom(g_room.roomNum);
-    char badge[56];
-    if (g_combatState.block > 0U) {
+    char badge[64];
+    if (g_inContinuedDive) {
+        std::snprintf(badge, sizeof(badge), "F%u-R%u [REDIVE x%u] | TRC %u | BLK %u",
+                      static_cast<unsigned>(g_room.floorNum),
+                      static_cast<unsigned>(g_room.roomNum),
+                      static_cast<unsigned>(g_reDiveDepth),
+                      static_cast<unsigned>(g_torchFuel),
+                      static_cast<unsigned>(g_combatState.block));
+    } else if (g_combatState.block > 0U) {
         std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s | TORCH %u/%u | BLK %u",
                       static_cast<unsigned>(g_room.floorNum),
                       static_cast<unsigned>(g_dailySeed.totalFloors),
@@ -799,6 +839,23 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
         (cls != nullptr) ? cls->name : "Keg-Knight",
         curHp, maxHp, g_gameData, roomSeed
     );
+
+    // Goal 7.2c: Exponential difficulty scaling during active Continued Re-Dive only
+    if (g_inContinuedDive && g_reDiveDepth > 0U) {
+        uint32_t multPct = 100U;
+        const uint8_t steps = (g_reDiveDepth > 6U) ? 6U : g_reDiveDepth;
+        for (uint8_t d = 0; d < steps; ++d) {
+            multPct = (multPct * 160U) / 100U;
+        }
+        for (uint8_t i = 1; i < g_room.entityCount; ++i) {
+            sunkpint::IsoEntity& e = g_room.entities[i];
+            if (!e.alive || e.kind == sunkpint::IsoEntityKind::kAlly) continue;
+            const uint32_t scaledMax = (static_cast<uint32_t>(e.maxHp) * multPct) / 100U;
+            e.maxHp = (scaledMax > 999U) ? 999U : static_cast<uint16_t>(scaledMax);
+            e.hp    = e.maxHp;
+        }
+    }
+
     if (g_room.entityCount > 0U) g_room.entities[0].dunceCap = g_shame.state().dunceCap;
     g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
     refreshIsoHighlights();
@@ -822,6 +879,38 @@ void grantProceduralDrop(bool isBossDrop) {
     }
     refreshTavernDockUi();
     scheduleHeroSave();
+}
+
+void openFinalBossTrophyModal() {
+    syncDailyReDiveState();
+    g_activeTavernModal = 12;
+    const bool canReDive = !g_reDiveUsedToday;
+
+    char body[420];
+    std::snprintf(body, sizeof(body),
+                  "FINAL BOSS SLAIN!  |  TROPHIES: %u\n"
+                  "You claimed today's Leaderboard Trophy!\n\n"
+                  "RETURN TO SURFACE: Bank your glory safely at the Tavern.\n"
+                  "KEEP DIVING (1/day): Exponentially harder floors!\n"
+                  "WARNING: KO during Re-Dive triggers BRUTAL GREED PENALTY\n"
+                  "(Lose Trophy, ALL equipped/bag gear, ALL carried gold, -%u%% Vault!)",
+                  static_cast<unsigned>(g_trophies),
+                  static_cast<unsigned>(kGreedVaultLossPct));
+
+    const char* labels[3] = {"SURFACE", canReDive ? "KEEP DIVING" : "USED TODAY", nullptr};
+    const bool enabled[3] = {true, canReDive, false};
+    g_ui.openTavernModal("LEADERBOARD TROPHY!", body, sunkpint::UiColors::kGold, labels, enabled, 2U);
+}
+
+void handleFinalBossCleared() {
+    syncDailyReDiveState();
+    ++g_trophies;
+    g_trophyEarnedThisDive = true;
+    g_tavern.addGossip("FINAL BOSS SLAIN! Earned Trophy #%u!", static_cast<unsigned>(g_trophies));
+    refreshTavernDockUi();
+    scheduleHeroSave();
+    if (g_audioReady) g_audio.playSplashFanfare();
+    openFinalBossTrophyModal();
 }
 
 void openMischiefModal() {
@@ -851,12 +940,13 @@ void openBackpackModal() {
     char body[420];
     if (count == 0U) {
         std::snprintf(body, sizeof(body),
-                      "GOLD: %luG Carried  |  %luG Vaulted (Safe)\n"
+                      "GOLD: %luG Carried  |  %luG Vaulted (Safe)  |  TROPHIES: %u\n"
                       "EQUIPPED BONUS: DMG %+d | HP %+d | BLK %+d | d20 %+d\n"
                       "BACKPACK: 0/%u  |  FOOTLOCKER: %u/%u (Safe)\n\n"
                       "Backpack is empty. Pry chests or slay bosses for gear!",
                       static_cast<unsigned long>(g_vault.carriedGold()),
                       static_cast<unsigned long>(g_vault.vaultedGold()),
+                      static_cast<unsigned>(g_trophies),
                       static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
                       static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
                       static_cast<unsigned>(sunkpint::kBackpackCapacity),
@@ -872,15 +962,16 @@ void openBackpackModal() {
     char stats[96];
     sunkpint::GearVault::formatItemStats(*item, stats, sizeof(stats));
     std::snprintf(body, sizeof(body),
-                  "GOLD: %luG Carried | %luG Vaulted  |  LOCKER: %u/%u\n"
-                  "EQUIPPED: DMG %+d | HP %+d | BLK %+d | d20 %+d\n\n"
+                  "GOLD: %luG Carried | %luG Vaulted | TROPHIES: %u\n"
+                  "EQUIPPED: DMG %+d | HP %+d | BLK %+d | d20 %+d | LOCKER %u/%u\n\n"
                   "ITEM %u/%u: %s\n%s",
                   static_cast<unsigned long>(g_vault.carriedGold()),
                   static_cast<unsigned long>(g_vault.vaultedGold()),
-                  static_cast<unsigned>(g_vault.footlockerCount()),
-                  static_cast<unsigned>(sunkpint::kFootlockerCap),
+                  static_cast<unsigned>(g_trophies),
                   static_cast<int>(t.bonusDmg), static_cast<int>(t.bonusHp),
                   static_cast<int>(t.bonusBlock), static_cast<int>(t.bonusD20),
+                  static_cast<unsigned>(g_vault.footlockerCount()),
+                  static_cast<unsigned>(sunkpint::kFootlockerCap),
                   static_cast<unsigned>(g_bagCursor + 1U), static_cast<unsigned>(count),
                   item->name, stats);
 
@@ -944,11 +1035,14 @@ void breachToNextRoom(bool allowEncounter) {
         const uint8_t clearedFloor = g_floorNum;
         ++g_floorNum;
         g_roomNum = 1U;
+        if (g_inContinuedDive) {
+            ++g_reDiveDepth;
+        }
         pardoned = g_shame.pardonOnFloorClear();
         if (pardoned) {
             g_tavern.addGossip("Cleared Floor %u! Dunce Cap pardoned.", static_cast<unsigned>(clearedFloor));
         }
-        hitBreakTavern = sunkpint::ExplorationEngine::isBreakTavernAfterFloor(
+        hitBreakTavern = !g_inContinuedDive && sunkpint::ExplorationEngine::isBreakTavernAfterFloor(
             clearedFloor, g_dailySeed.tavernInterval
         );
     } else {
@@ -996,6 +1090,9 @@ void syncActiveClassToUi() {
     g_vault.resetCharacter((cls != nullptr) ? cls->startGold : 50U);
     g_shame.reset();
     g_tavern.reset();
+    g_inContinuedDive      = false;
+    g_reDiveDepth          = 0;
+    g_trophyEarnedThisDive = false;
     g_currentAp = maxApForActiveClass();
     buildProceduralRoom(true);
     rebuildDungeonHand();
@@ -1027,16 +1124,24 @@ bool restoreHeroFromSave() {
     g_shame.restoreState(snap->shame);
     g_tavern.reset();
     g_tavern.restoreState(snap->activeBounty, snap->bountyProgress, snap->forgeBonusDmg);
-    g_tavern.addGossip("Restored saved hero (F%u-R%u).",
-                       static_cast<unsigned>(snap->floorNum), static_cast<unsigned>(snap->roomNum));
+    g_tavern.addGossip("Restored saved hero (F%u-R%u, %u Trophies).",
+                       static_cast<unsigned>(snap->floorNum), static_cast<unsigned>(snap->roomNum),
+                       static_cast<unsigned>(snap->trophies));
 
-    g_floorNum   = (snap->floorNum >= 1U) ? snap->floorNum : 1U;
-    g_roomNum    = (snap->roomNum >= 1U && snap->roomNum <= sunkpint::kRoomsPerFloor) ? snap->roomNum : 1U;
-    g_torchFuel  = (snap->torchFuel >= 1U) ? snap->torchFuel : 6U;
-    g_heroWakeHp = snap->heroWakeHp;
+    g_floorNum             = (snap->floorNum >= 1U) ? snap->floorNum : 1U;
+    g_roomNum              = (snap->roomNum >= 1U && snap->roomNum <= sunkpint::kRoomsPerFloor) ? snap->roomNum : 1U;
+    g_torchFuel            = (snap->torchFuel >= 1U) ? snap->torchFuel : 6U;
+    g_heroWakeHp           = snap->heroWakeHp;
+    g_trophies             = snap->trophies;
+    g_reDiveDayStamp       = snap->reDiveDayStamp;
+    g_reDiveUsedToday      = snap->reDiveUsedToday;
+    g_inContinuedDive      = snap->inContinuedDive;
+    g_reDiveDepth          = snap->reDiveDepth;
+    g_trophyEarnedThisDive = snap->trophyEarnedThisDive;
     const uint16_t savedHp = snap->heroHp;
     std::free(snap);
 
+    syncDailyReDiveState();
     g_currentAp = maxApForActiveClass();
     buildProceduralRoom(false, savedHp);
     rebuildDungeonHand();
@@ -1130,13 +1235,38 @@ void applyShellModeHooks(sunkpint::ShellMode mode) {
 }
 
 void triggerHeroKnockout() {
+    const bool greedyKo  = g_inContinuedDive;
     const uint16_t maxHp = maxHpForActiveClass();
+
+    sunkpint::GreedPenaltyReport greed{};
+    bool lostTrophy = false;
+    if (greedyKo) {
+        if (g_trophyEarnedThisDive && g_trophies > 0U) {
+            --g_trophies;
+            lostTrophy = true;
+        }
+        greed = g_vault.applyGreedPenalty(kGreedVaultLossPct);
+        g_inContinuedDive      = false;
+        g_reDiveDepth          = 0;
+        g_trophyEarnedThisDive = false;
+    }
+
     const sunkpint::KnockoutReport rep = g_shame.applyKnockout(maxHp, g_vault, g_gameData, makeSeed());
 
-    g_tavern.addGossip("Walk of Shame S%u (-%luG, -%u item).",
-                       static_cast<unsigned>(rep.strikeNum),
-                       static_cast<unsigned long>(rep.goldLost),
-                       static_cast<unsigned>(rep.itemsConfiscated));
+    if (greedyKo) {
+        g_tavern.addGossip("GREED KO! Lost%s %u eq, %u bag, %luG+%luG vault!",
+                           lostTrophy ? " TROPHY," : "",
+                           static_cast<unsigned>(greed.equippedLost),
+                           static_cast<unsigned>(greed.backpackLost),
+                           static_cast<unsigned long>(greed.carriedGoldLost),
+                           static_cast<unsigned long>(greed.vaultedGoldLost));
+    } else {
+        g_tavern.addGossip("Walk of Shame S%u (-%luG, -%u item).",
+                           static_cast<unsigned>(rep.strikeNum),
+                           static_cast<unsigned long>(rep.goldLost),
+                           static_cast<unsigned>(rep.itemsConfiscated));
+    }
+
     g_heroWakeHp = rep.wakeHp;
     buildProceduralRoom(true);
     rebuildDungeonHand();
@@ -1147,8 +1277,25 @@ void triggerHeroKnockout() {
     scheduleHeroSave();
 
     const uint32_t cost = g_shame.penanceCost();
-    g_ui.openShameModal(rep.headline, rep.summary, cost, g_vault.totalGold() >= cost);
-    if (g_audioReady) g_audio.playTone(175, 160);
+    if (greedyKo) {
+        char brutal[256];
+        std::snprintf(brutal, sizeof(brutal),
+                      "BRUTAL GREED PENALTY (Strike %u)!\n"
+                      "%sEquipped wiped: %u | Bag wiped: %u\n"
+                      "Carried Gold lost: %luG | Vault raided: -%luG (-%u%%)",
+                      static_cast<unsigned>(rep.strikeNum),
+                      lostTrophy ? "EARNED TROPHY LOST!\n" : "",
+                      static_cast<unsigned>(greed.equippedLost),
+                      static_cast<unsigned>(greed.backpackLost),
+                      static_cast<unsigned long>(greed.carriedGoldLost),
+                      static_cast<unsigned long>(greed.vaultedGoldLost),
+                      static_cast<unsigned>(kGreedVaultLossPct));
+        g_ui.openShameModal("GREED PENALTY KO!", brutal, cost, g_vault.totalGold() >= cost);
+        if (g_audioReady) g_audio.playTromboneFail();
+    } else {
+        g_ui.openShameModal(rep.headline, rep.summary, cost, g_vault.totalGold() >= cost);
+        if (g_audioReady) g_audio.playTone(175, 160);
+    }
 }
 
 bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
@@ -1201,13 +1348,20 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
 
     if (!g_roomClearedRewarded && sunkpint::CombatEngine::isRoomCleared(g_room)) {
         g_roomClearedRewarded = true;
-        g_vault.addCarriedGold(20U);
-        grantProceduralDrop(sunkpint::ExplorationEngine::isBossRoom(g_roomNum));
-        g_tavern.addGossip("Cleared F%u-R%u (+20G + loot)!",
-                           static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
+        const bool isBoss      = sunkpint::ExplorationEngine::isBossRoom(g_roomNum);
+        const bool isFinalBoss = isBoss && !g_inContinuedDive && (g_floorNum >= g_dailySeed.totalFloors);
+        g_vault.addCarriedGold(isFinalBoss ? 50U : 20U);
+        grantProceduralDrop(isBoss);
+        g_tavern.addGossip("Cleared F%u-R%u (+%uG + loot)!",
+                           static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum),
+                           isFinalBoss ? 50U : 20U);
         refreshTavernDockUi();
-        g_ui.setInspectorText("ROOM CLEARED!", "All foes slain! +20G & gear drop!\nCheck Backpack at Tavern.");
-        if (g_audioReady) g_audio.playTestChime();
+        if (isFinalBoss) {
+            handleFinalBossCleared();
+        } else {
+            g_ui.setInspectorText("ROOM CLEARED!", "All foes slain! +20G & gear drop!\nCheck Backpack at Tavern.");
+            if (g_audioReady) g_audio.playTestChime();
+        }
     } else {
         g_ui.setInspectorText(card->name, res.summary);
         if (g_audioReady) g_audio.playTone(res.kills > 0U ? 880 : 720, 65);
@@ -1493,6 +1647,30 @@ void onShellTavernModalAction(uint8_t actionIdx) {
         if (g_audioReady) g_audio.playTestChime();
         refreshTavernDockUi(); refreshTopBar(); scheduleHeroSave();
         openMischiefModal();
+    } else if (g_activeTavernModal == 12) {
+        if (actionIdx == 0U) {
+            // Return safely to Surface with Trophy
+            g_inContinuedDive      = false;
+            g_reDiveDepth          = 0;
+            g_trophyEarnedThisDive = false;
+            g_ui.closeTavernModal();
+            g_ui.setMode(sunkpint::ShellMode::kTavern);
+            applyShellModeHooks(sunkpint::ShellMode::kTavern);
+            buildProceduralRoom(true);
+            refreshTavernDockUi();
+            scheduleHeroSave();
+            g_ui.setInspectorText("GLORIOUS RETURN!", "Returned to The Rusty Tankard\nwith your Leaderboard Trophy!");
+            if (g_audioReady) g_audio.playTestChime();
+        } else if (actionIdx == 1U && !g_reDiveUsedToday) {
+            // Keep Diving (1/day cap, exponential scaling active)
+            g_reDiveUsedToday = true;
+            g_inContinuedDive = true;
+            g_reDiveDepth     = 1U;
+            g_ui.closeTavernModal();
+            g_tavern.addGossip("GREEDY RE-DIVE! Exponential foes awake!");
+            if (g_audioReady) g_audio.playDungeonDitty();
+            breachToNextRoom(false);
+        }
     }
     refreshDiagnosticsPanel();
 }
@@ -1534,6 +1712,9 @@ void onShellDungeonAction() {
     g_armedCardSlot = -1;
 
     if (isHeroNearTile(sunkpint::IsoTileType::kAleStop)) {
+        g_inContinuedDive      = false;
+        g_reDiveDepth          = 0;
+        g_trophyEarnedThisDive = false;
         g_tavern.addGossip("Used Ale Stop in F%u-R%u to haul loot home.",
                            static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
         g_ui.setMode(sunkpint::ShellMode::kTavern);
@@ -1780,9 +1961,10 @@ const char* skipSpaces(const char* p) {
 }
 
 void printBagToSerial() {
-    Serial.printf("[VAULT] Carried=%luG | Vaulted=%luG | Bag=%u/%u | Locker=%u/%u\n",
+    Serial.printf("[VAULT] Carried=%luG | Vaulted=%luG | Trophies=%u | Bag=%u/%u | Locker=%u/%u\n",
                   static_cast<unsigned long>(g_vault.carriedGold()),
                   static_cast<unsigned long>(g_vault.vaultedGold()),
+                  static_cast<unsigned>(g_trophies),
                   static_cast<unsigned>(g_vault.backpackCount()),
                   static_cast<unsigned>(sunkpint::kBackpackCapacity),
                   static_cast<unsigned>(g_vault.footlockerCount()),
@@ -1986,6 +2168,20 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "SPLASH") && line[6] == '\0')  { showTitleSplash(); return; }
     if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
+    if (startsWithIgnoreCase(line, "TROPHY") && line[6] == '\0')  {
+        syncDailyReDiveState();
+        Serial.printf("[TROPHY] Trophies=%u | ReDiveUsedToday=%s | InReDive=%s (Depth %u) | Day=%lu\n",
+                      static_cast<unsigned>(g_trophies),
+                      g_reDiveUsedToday ? "YES" : "NO",
+                      g_inContinuedDive ? "YES" : "NO",
+                      static_cast<unsigned>(g_reDiveDepth),
+                      static_cast<unsigned long>(g_reDiveDayStamp));
+        return;
+    }
+    if (startsWithIgnoreCase(line, "BOSSWIN") && line[7] == '\0') {
+        handleFinalBossCleared();
+        return;
+    }
     if (startsWithIgnoreCase(line, "PORTAL") && line[6] == '\0')  {
         if (g_net.status().portalActive) g_net.stopPortal();
         else g_net.startPortal();
@@ -2238,6 +2434,8 @@ void handleSerialCommand(char* line) {
         g_heroSavePending = false;
         sunkpint::SaveManager::wipe(g_storage);
         g_heroSaveExists = false;
+        g_trophies = 0;
+        g_reDiveUsedToday = false;
         syncActiveClassToUi();
         return;
     }
@@ -2305,10 +2503,11 @@ void handleSerialCommand(char* line) {
         } else if (sunkpint::RtcClock::parseIsoDateTime(arg, dt) && g_rtc.write(dt)) {
             refreshClockHud();
             syncDailyApiQuota();
+            syncDailyReDiveState();
         }
         return;
     }
-    Serial.println("[CLI] SPLASH | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | TROPHY | BOSSWIN | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {

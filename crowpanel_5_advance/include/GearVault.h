@@ -65,6 +65,13 @@ struct GearStatTotals {
     int16_t bonusTorch = 0;
 };
 
+struct GreedPenaltyReport {
+    uint8_t  equippedLost    = 0;
+    uint8_t  backpackLost    = 0;
+    uint32_t carriedGoldLost = 0;
+    uint32_t vaultedGoldLost = 0;
+};
+
 struct LootAffix {
     char   text[24];
     int8_t dmg;
@@ -145,6 +152,10 @@ public:
 
     // Confiscates up to `count` highest-rarity items from the Delve Backpack (Footlocker is safe).
     uint8_t confiscateHighestRarity(uint8_t count, char* outNames, size_t outSize);
+
+    // Brutal Greed Penalty (Goal 7.2c): wipes all equipped gear, all backpack gear,
+    // all carried gold, and `vaultLossPct`% of vaulted gold (Footlocker stays safe).
+    GreedPenaltyReport applyGreedPenalty(uint8_t vaultLossPct = 25);
 
     GearStatTotals equippedTotals() const;
 

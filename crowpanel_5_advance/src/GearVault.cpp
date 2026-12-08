@@ -492,6 +492,29 @@ uint8_t GearVault::confiscateHighestRarity(uint8_t count, char* outNames, size_t
     return taken;
 }
 
+GreedPenaltyReport GearVault::applyGreedPenalty(uint8_t vaultLossPct) {
+    GreedPenaltyReport rep{};
+    for (uint8_t i = 0; i < kEquipSlotCount; ++i) {
+        if (equipped_[i].valid) {
+            ++rep.equippedLost;
+            equipped_[i] = GearItem{};
+        }
+    }
+    rep.backpackLost = backpackCount_;
+    for (uint8_t i = 0; i < backpackCount_; ++i) {
+        backpack_[i] = GearItem{};
+    }
+    backpackCount_ = 0;
+
+    rep.carriedGoldLost = carriedGold_;
+    carriedGold_        = 0;
+
+    const uint8_t pct   = (vaultLossPct > 100U) ? 100U : vaultLossPct;
+    rep.vaultedGoldLost = (vaultedGold_ * pct) / 100U;
+    vaultedGold_        = (vaultedGold_ > rep.vaultedGoldLost) ? (vaultedGold_ - rep.vaultedGoldLost) : 0U;
+    return rep;
+}
+
 GearStatTotals GearVault::equippedTotals() const {
     GearStatTotals t{};
     for (uint8_t i = 0; i < kEquipSlotCount; ++i) {

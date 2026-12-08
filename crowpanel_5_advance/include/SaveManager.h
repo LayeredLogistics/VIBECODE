@@ -27,6 +27,14 @@ struct HeroSaveSnapshot {
     uint8_t  bountyProgress = 0;
     uint8_t  forgeBonusDmg  = 0;
 
+    // Goal 7.2c: Leaderboard Trophies & 1-per-day Continued Re-Dive state
+    uint16_t trophies             = 0;
+    uint32_t reDiveDayStamp       = 0;
+    bool     reDiveUsedToday      = false;
+    bool     inContinuedDive      = false;
+    uint8_t  reDiveDepth          = 0;
+    bool     trophyEarnedThisDive = false;
+
     WalkOfShameState shame{};
 
     GearItem equipped[kEquipSlotCount]{};

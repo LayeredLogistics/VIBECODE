@@ -84,6 +84,13 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
     doc["bpr"] = snap.bountyProgress;
     doc["frg"] = snap.forgeBonusDmg;
 
+    doc["trp"] = snap.trophies;
+    doc["rdd"] = snap.reDiveDayStamp;
+    doc["rdu"] = snap.reDiveUsedToday;
+    doc["rdc"] = snap.inContinuedDive;
+    doc["rdp"] = snap.reDiveDepth;
+    doc["tdv"] = snap.trophyEarnedThisDive;
+
     JsonObject sh = doc["shame"].to<JsonObject>();
     sh["st"] = snap.shame.strikes;
     sh["be"] = snap.shame.blackEye;
@@ -126,13 +133,14 @@ bool SaveManager::save(StorageManager& storage, const HeroSaveSnapshot& snap) {
     std::free(buf);
 
     if (ok) {
-        Serial.printf("[SAVE] Atomic save OK (%u bytes): cls=%s F%u-R%u %luG/%luG bag=%u lock=%u\n",
+        Serial.printf("[SAVE] Atomic save OK (%u bytes): cls=%s F%u-R%u %luG/%luG bag=%u lock=%u trp=%u\n",
                       static_cast<unsigned>(written), snap.classId,
                       static_cast<unsigned>(snap.floorNum), static_cast<unsigned>(snap.roomNum),
                       static_cast<unsigned long>(snap.carriedGold),
                       static_cast<unsigned long>(snap.vaultedGold),
                       static_cast<unsigned>(snap.backpackCount),
-                      static_cast<unsigned>(snap.footlockerCount));
+                      static_cast<unsigned>(snap.footlockerCount),
+                      static_cast<unsigned>(snap.trophies));
     } else {
         Serial.println("[SAVE] Atomic save FAILED");
     }
@@ -168,18 +176,24 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
 
     // Zero in-place in PSRAM (never construct a ~7.5 KB HeroSaveSnapshot temporary on the stack)
     std::memset(&outSnap, 0, sizeof(HeroSaveSnapshot));
-    outSnap.version        = ver;
+    outSnap.version              = ver;
     std::snprintf(outSnap.classId, sizeof(outSnap.classId), "%s", doc["cls"] | "keg_knight");
-    outSnap.floorNum       = doc["flr"] | 1;
-    outSnap.roomNum        = doc["rm"]  | 1;
-    outSnap.torchFuel      = doc["trc"] | 6;
-    outSnap.heroHp         = doc["hp"]  | 24;
-    outSnap.heroWakeHp     = doc["whp"] | 0;
-    outSnap.carriedGold    = doc["cg"]  | 50;
-    outSnap.vaultedGold    = doc["vg"]  | 0;
-    outSnap.activeBounty   = doc["bnt"] | -1;
-    outSnap.bountyProgress = doc["bpr"] | 0;
-    outSnap.forgeBonusDmg  = doc["frg"] | 0;
+    outSnap.floorNum             = doc["flr"] | 1;
+    outSnap.roomNum              = doc["rm"]  | 1;
+    outSnap.torchFuel            = doc["trc"] | 6;
+    outSnap.heroHp               = doc["hp"]  | 24;
+    outSnap.heroWakeHp           = doc["whp"] | 0;
+    outSnap.carriedGold          = doc["cg"]  | 50;
+    outSnap.vaultedGold          = doc["vg"]  | 0;
+    outSnap.activeBounty         = doc["bnt"] | -1;
+    outSnap.bountyProgress       = doc["bpr"] | 0;
+    outSnap.forgeBonusDmg        = doc["frg"] | 0;
+    outSnap.trophies             = doc["trp"] | 0;
+    outSnap.reDiveDayStamp       = doc["rdd"] | 0UL;
+    outSnap.reDiveUsedToday      = doc["rdu"] | false;
+    outSnap.inContinuedDive      = doc["rdc"] | false;
+    outSnap.reDiveDepth          = doc["rdp"] | 0;
+    outSnap.trophyEarnedThisDive = doc["tdv"] | false;
 
     JsonObjectConst sh = doc["shame"];
     if (!sh.isNull()) {
@@ -212,14 +226,15 @@ bool SaveManager::load(StorageManager& storage, HeroSaveSnapshot& outSnap) {
         if (it.valid) outSnap.footlocker[outSnap.footlockerCount++] = it;
     }
 
-    Serial.printf("[SAVE] Restored hero_save.json: cls=%s F%u-R%u %luG/%luG bag=%u lock=%u strikes=%u\n",
+    Serial.printf("[SAVE] Restored hero_save.json: cls=%s F%u-R%u %luG/%luG bag=%u lock=%u strikes=%u trp=%u\n",
                   outSnap.classId, static_cast<unsigned>(outSnap.floorNum),
                   static_cast<unsigned>(outSnap.roomNum),
                   static_cast<unsigned long>(outSnap.carriedGold),
                   static_cast<unsigned long>(outSnap.vaultedGold),
                   static_cast<unsigned>(outSnap.backpackCount),
                   static_cast<unsigned>(outSnap.footlockerCount),
-                  static_cast<unsigned>(outSnap.shame.strikes));
+                  static_cast<unsigned>(outSnap.shame.strikes),
+                  static_cast<unsigned>(outSnap.trophies));
     return true;
 }
 
