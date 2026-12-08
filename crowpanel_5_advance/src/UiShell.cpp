@@ -158,6 +158,7 @@ void UiShell::setMode(ShellMode mode) {
     closeEncounterModal();
     closeTavernModal();
     closeShameModal();
+    setBarkeepSpeaking(false);
     mode_         = mode;
     selectedSlot_ = -1;
     if (mode_ == ShellMode::kTavern) ++tavernVisitSeq_;
@@ -181,9 +182,10 @@ void UiShell::pulseBarkeepSpeech(const char* line) {
     if (!initialized_ || barkeepBubble_ == nullptr || lblBarkeepBubble_ == nullptr) return;
     if (line != nullptr && line[0] != '\0') lv_label_set_text(lblBarkeepBubble_, line);
     else lv_label_set_text(lblBarkeepBubble_, "Pouring & scheming...");
+    lv_obj_set_pos(barkeepBubble_, 215, 128);
     lv_obj_clear_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(barkeepBubble_);
-    if (barkeepBody_ != nullptr) {
+    if (!barkeepSpeaking_ && barkeepBody_ != nullptr) {
         lv_anim_del(barkeepBody_, execBarkeepBob);
         lv_anim_t a;
         lv_anim_init(&a);
@@ -195,6 +197,43 @@ void UiShell::pulseBarkeepSpeech(const char* line) {
         lv_anim_set_repeat_count(&a, 2);
         lv_anim_start(&a);
     }
+}
+
+void UiShell::setBarkeepSpeaking(bool speaking) {
+    if (!initialized_) return;
+    if (barkeepSpeaking_ == speaking) {
+        if (speaking && barkeepBubble_ != nullptr && !lv_obj_has_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_move_foreground(barkeepBubble_);
+        }
+        return;
+    }
+    barkeepSpeaking_ = speaking;
+    if (barkeepBody_ == nullptr) return;
+
+    lv_anim_del(barkeepBody_, execBarkeepBob);
+    if (speaking) {
+        if (barkeepBubble_ != nullptr && !lv_obj_has_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_move_foreground(barkeepBubble_);
+        }
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, barkeepBody_);
+        lv_anim_set_exec_cb(&a, execBarkeepBob);
+        lv_anim_set_values(&a, -5, 5);
+        lv_anim_set_time(&a, 190);
+        lv_anim_set_playback_time(&a, 190);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_start(&a);
+    } else {
+        lv_obj_set_style_translate_y(barkeepBody_, 0, LV_PART_MAIN);
+        if (barkeepBubble_ != nullptr) {
+            lv_obj_add_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+bool UiShell::isBarkeepSpeaking() const {
+    return barkeepSpeaking_;
 }
 
 void UiShell::buildTavernScene(lv_obj_t* scr) {
@@ -258,8 +297,11 @@ void UiShell::buildTavernScene(lv_obj_t* scr) {
 
     barkeepBody_ = landmarkBtn_[static_cast<uint8_t>(TavernLandmark::kBarkeep)];
     barkeepBubble_ = makeGlassPill(tavernScene_, 0xE5A93C);
-    lv_obj_set_pos(barkeepBubble_, 235, 142);
+    lv_obj_set_pos(barkeepBubble_, 215, 128);
+    lv_obj_set_width(barkeepBubble_, 260);
     lblBarkeepBubble_ = makeLabel(barkeepBubble_, UiTheme::fontSmall(), UiColors::kGold, "Welcome to The Sunken Pint!");
+    lv_obj_set_width(lblBarkeepBubble_, 236);
+    lv_label_set_long_mode(lblBarkeepBubble_, LV_LABEL_LONG_WRAP);
     lv_obj_add_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t* heroBtn = landmarkBtn_[static_cast<uint8_t>(TavernLandmark::kHeroAtTable)];
@@ -269,8 +311,12 @@ void UiShell::buildTavernScene(lv_obj_t* scr) {
     lblHeroTableName_ = makeLabel(heroBtn, UiTheme::fontSmall(), UiColors::kGold, "Keg-Knight");
     lv_obj_align(lblHeroTableName_, LV_ALIGN_BOTTOM_MID, 0, -10);
 
-    lv_obj_t* btnQuickMute = makeActionBtn(tavernScene_, 46, 356, 118, 46, UiTheme::btnSlateStyle(), "AUDIO", &lblMute_);
-    lv_obj_add_event_cb(btnQuickMute, onMuteBtnEvent, LV_EVENT_CLICKED, this);
+    lv_obj_t* btnTavAi = makeActionBtn(tavernScene_, 46, 356, 122, 46, UiTheme::btnBrassStyle(), "AI GEN", nullptr);
+    lv_obj_add_event_cb(btnTavAi, onAiGenEvent, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* btnTavRumor = makeActionBtn(tavernScene_, 178, 356, 122, 46, UiTheme::btnSlateStyle(), "RUMOR", nullptr);
+    lv_obj_add_event_cb(btnTavRumor, onHearRumorEvent, LV_EVENT_CLICKED, this);
+
     lv_obj_t* btnQuickDiag = makeActionBtn(tavernScene_, 656, 356, 118, 46, UiTheme::btnSlateStyle(), "SYS", nullptr);
     lv_obj_add_event_cb(btnQuickDiag, onDiagOpenEvent, LV_EVENT_CLICKED, this);
 
@@ -627,7 +673,7 @@ void UiShell::buildStage(lv_obj_t* scr) {
     lv_obj_align(btnNextClass_, LV_ALIGN_BOTTOM_LEFT, 10, -10); lv_obj_add_event_cb(btnNextClass_, onCycleClassEvent, LV_EVENT_CLICKED, this);
     btnAiGen_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnBrassStyle(), "AI GEN", nullptr);
     lv_obj_align(btnAiGen_, LV_ALIGN_BOTTOM_MID, 0, -10); lv_obj_add_event_cb(btnAiGen_, onAiGenEvent, LV_EVENT_CLICKED, this);
-    btnHearRumor_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnSlateStyle(), "HEAR RUMOR", nullptr);
+    btnHearRumor_ = makeActionBtn(stageViewport_, 0, 0, 164, 56, UiTheme::btnSlateStyle(), "RUMOR", nullptr);
     lv_obj_align(btnHearRumor_, LV_ALIGN_BOTTOM_RIGHT, -10, -10); lv_obj_add_event_cb(btnHearRumor_, onHearRumorEvent, LV_EVENT_CLICKED, this);
 }
 
@@ -667,7 +713,7 @@ void UiShell::buildRightPanel(lv_obj_t* scr) {
     lblInspectorTitle_ = makeLabel(rightPanel_, UiTheme::fontMedium(), UiColors::kGold, ""); lv_obj_set_pos(lblInspectorTitle_, 0, 0); lv_obj_set_width(lblInspectorTitle_, 220);
     lblInspectorBody_  = makeLabel(rightPanel_, UiTheme::fontSmall(), UiColors::kTextParchment, ""); lv_obj_set_pos(lblInspectorBody_, 0, 24); lv_obj_set_size(lblInspectorBody_, 220, 138); lv_label_set_long_mode(lblInspectorBody_, LV_LABEL_LONG_WRAP);
     btnModeToggle_ = makeActionBtn(rightPanel_, 0, 166, 220, 58, UiTheme::btnBrassStyle(), "DELVE FLOOR 1", &lblModeToggle_); lv_obj_add_event_cb(btnModeToggle_, onModeBtnEvent, LV_EVENT_CLICKED, this);
-    btnMute_ = makeActionBtn(rightPanel_, 0, 234, 106, 58, UiTheme::btnSlateStyle(), "AUDIO", &lblMute_); lv_obj_add_event_cb(btnMute_, onMuteBtnEvent, LV_EVENT_CLICKED, this);
+    btnMute_ = makeActionBtn(rightPanel_, 0, 234, 106, 58, UiTheme::btnSlateStyle(), "AUDIO", nullptr); lv_obj_add_event_cb(btnMute_, onMuteBtnEvent, LV_EVENT_CLICKED, this);
     btnDiag_ = makeActionBtn(rightPanel_, 114, 234, 106, 58, UiTheme::btnSlateStyle(), "SYS", nullptr); lv_obj_add_event_cb(btnDiag_, onDiagOpenEvent, LV_EVENT_CLICKED, this);
 }
 
@@ -688,15 +734,16 @@ void UiShell::buildDiagnosticsModal(lv_obj_t* scr) {
     diagBackdrop_ = makeStaticBox(scr, 0, 0, UiLayout::kScreenW, UiLayout::kScreenH, UiTheme::modalBackdropStyle()); lv_obj_add_flag(diagBackdrop_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t* box = lv_obj_create(diagBackdrop_); lv_obj_remove_style_all(box); lv_obj_add_style(box, UiTheme::modalBoxStyle(), LV_PART_MAIN);
     lv_obj_set_size(box, 700, 356); lv_obj_center(box); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-    makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "HARDWARE DIAGNOSTICS");
+    makeLabel(box, UiTheme::fontLarge(), UiColors::kGold, "HARDWARE DIAGNOSTICS & AUDIO");
     lblDiagBody_ = makeLabel(box, UiTheme::fontSmall(), UiColors::kTextParchment, "Collecting..."); lv_obj_set_pos(lblDiagBody_, 0, 34); lv_obj_set_size(lblDiagBody_, 664, 148); lv_label_set_long_mode(lblDiagBody_, LV_LABEL_LONG_WRAP);
     lv_obj_add_event_cb(makeActionBtn(box, 0, 190, 158, 52, UiTheme::btnSlateStyle(), "SFX -10%", nullptr), onDiagSfxMinusEvent, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(makeActionBtn(box, 168, 190, 158, 52, UiTheme::btnSlateStyle(), "SFX +10%", nullptr), onDiagSfxPlusEvent, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(makeActionBtn(box, 338, 190, 158, 52, UiTheme::btnSlateStyle(), "VOX -10%", nullptr), onDiagVoxMinusEvent, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(makeActionBtn(box, 506, 190, 158, 52, UiTheme::btnSlateStyle(), "VOX +10%", nullptr), onDiagVoxPlusEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 0, 254, 214, 58, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr), onDiagAudioEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 225, 254, 214, 58, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr), onDiagReloadEvent, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(makeActionBtn(box, 450, 254, 214, 58, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr), onDiagCloseEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 0, 254, 158, 58, UiTheme::btnSlateStyle(), "AUDIO MUTE", &lblMute_), onMuteBtnEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 168, 254, 158, 58, UiTheme::btnBrassStyle(), "TEST AUDIO", nullptr), onDiagAudioEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 338, 254, 158, 58, UiTheme::btnSlateStyle(), "RELOAD FS", nullptr), onDiagReloadEvent, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(makeActionBtn(box, 506, 254, 158, 58, UiTheme::btnCrimsonStyle(), "CLOSE", nullptr), onDiagCloseEvent, LV_EVENT_CLICKED, this);
 }
 
 void UiShell::buildCardModal(lv_obj_t* scr) {

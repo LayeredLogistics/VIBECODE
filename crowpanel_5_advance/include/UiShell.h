@@ -106,6 +106,8 @@ public:
 
     void setActiveClass(const ClassDef* cls, uint8_t classIdx, uint8_t totalClasses);
     void pulseBarkeepSpeech(const char* line = nullptr);
+    void setBarkeepSpeaking(bool speaking);
+    bool isBarkeepSpeaking() const;
     void setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t availableAp);
     void setAvailableAp(uint8_t availableAp);
     void clearDockSelection();
@@ -228,27 +230,28 @@ private:
     static void onShameCloseEvent(lv_event_t* e);
 
     ShellCallbacks cb_{};
-    ShellMode      mode_           = ShellMode::kTavern;
-    bool           masterMode_     = false;
-    int8_t         selectedSlot_   = -1;
-    int8_t         modalSlot_      = -1;
-    bool           modalPlayable_  = false;
-    bool           shameCanAfford_ = false;
-    bool           shameWakeOk_    = false;
-    bool           tavernBtnOk_[3] = {false, false, false};
-    bool           initialized_    = false;
-    bool           dockDragging_   = false;
-    bool           suppressTap_    = false;
-    bool           hasFrState_     = false;
-    uint8_t        lastFloorNum_   = 1;
-    uint8_t        lastRoomNum_    = 1;
-    uint8_t        tavernVisitSeq_ = 0;
-    uint16_t       hudHp_          = 24;
-    uint8_t        hudAp_          = 6;
-    uint32_t       hudGold_        = 50;
-    lv_coord_t     dragStartX_     = 0;
-    lv_coord_t     dragStartOffX_  = 0;
-    lv_coord_t     carouselOffX_   = 0;
+    ShellMode      mode_            = ShellMode::kTavern;
+    bool           masterMode_      = false;
+    bool           barkeepSpeaking_ = false;
+    int8_t         selectedSlot_    = -1;
+    int8_t         modalSlot_       = -1;
+    bool           modalPlayable_   = false;
+    bool           shameCanAfford_  = false;
+    bool           shameWakeOk_     = false;
+    bool           tavernBtnOk_[3]  = {false, false, false};
+    bool           initialized_     = false;
+    bool           dockDragging_    = false;
+    bool           suppressTap_     = false;
+    bool           hasFrState_      = false;
+    uint8_t        lastFloorNum_    = 1;
+    uint8_t        lastRoomNum_     = 1;
+    uint8_t        tavernVisitSeq_  = 0;
+    uint16_t       hudHp_           = 24;
+    uint8_t        hudAp_           = 6;
+    uint32_t       hudGold_         = 50;
+    lv_coord_t     dragStartX_      = 0;
+    lv_coord_t     dragStartOffX_   = 0;
+    lv_coord_t     carouselOffX_    = 0;
 
     const ClassDef* activeClass_    = nullptr;
     uint8_t         activeClassIdx_ = 0;

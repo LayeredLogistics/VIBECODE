@@ -436,6 +436,14 @@ void executeHeroStep(uint8_t col, uint8_t row) {
 void serviceHeroWalk(uint32_t now) { if (!g_walkPath.hasNext() || g_ui.mode() != sunkpint::ShellMode::kDungeon || g_ui.isEncounterModalOpen() || g_ui.isCardModalOpen() || g_ui.isShameModalOpen()) { g_walkPath.clear(); return; } if (now - g_lastWalkStepMs < kWalkStepIntervalMs) return; g_lastWalkStepMs = now; const auto st = g_walkPath.steps[g_walkPath.cursor++]; executeHeroStep(st.col, st.row); }
 void serviceLowHpHeartbeat(uint32_t now) { if (!g_audioReady || g_ui.mode() != sunkpint::ShellMode::kDungeon || !sunkpint::CombatEngine::isHoldMyBeerActive(g_room)) return; if (now - g_lastLowHpPulseMs < kLowHpPulseIntervalMs) return; g_lastLowHpPulseMs = now; g_audio.playHeartbeatPulse(); }
 
+void serviceBarkeepSpeaking() {
+    if (!g_displayReady) return;
+    const bool inTavern = (g_ui.mode() == sunkpint::ShellMode::kTavern) && !g_ui.isMasterMode();
+    const bool activeTts = inTavern &&
+        ((g_voice.state() == sunkpint::VoiceState::kBusy) || (g_audioReady && g_audio.isPlaying()));
+    g_ui.setBarkeepSpeaking(activeTts);
+}
+
 void onIsoTileTapped(uint8_t col, uint8_t row, void*) {
     ++g_tapCount; g_walkPath.clear(); g_room.selectedCol = static_cast<int8_t>(col); g_room.selectedRow = static_cast<int8_t>(row);
     if (g_armedCardSlot >= 0 && g_armedCardSlot < static_cast<int8_t>(sunkpint::kStarterDeckSize)) {
@@ -539,8 +547,26 @@ void onShellCycleClass() {
     }
 }
 
-void onShellAiGenRequested() { ++g_tapCount; g_ui.pulseBarkeepSpeech("Summoning daily floor..."); if (!g_ai.requestDailyPack(g_floorNum, "Tavern")) g_ui.setInspectorText("AI UNAVAILABLE", g_ai.lastStatus()); }
-void onShellHearRumorRequested() { ++g_tapCount; g_ui.pulseBarkeepSpeech("Hear this..."); if (!g_voice.speak(g_ai.currentPack().tavernRumor, "Gruff fantasy tavern barkeep", "rumor")) playVoiceErrorWomp(); }
+void onShellAiGenRequested() {
+    ++g_tapCount;
+    g_ui.pulseBarkeepSpeech("Summoning daily floor...");
+    g_ui.setBarkeepSpeaking(true);
+    if (!g_ai.requestDailyPack(g_floorNum, "Tavern")) {
+        g_ui.pulseBarkeepSpeech(g_ai.lastStatus());
+    }
+}
+
+void onShellHearRumorRequested() {
+    ++g_tapCount;
+    const char* rumor = g_ai.currentPack().tavernRumor;
+    if (!rumor || rumor[0] == '\0') rumor = "Barkeep: 'Beware the cellar mimic kegs!'";
+    g_ui.pulseBarkeepSpeech(rumor);
+    g_ui.setBarkeepSpeaking(true);
+    if (!g_voice.speak(rumor, "Gruff fantasy tavern barkeep", "rumor")) {
+        playVoiceErrorWomp();
+    }
+}
+
 void onShellDockTapped(sunkpint::ShellMode mode, uint8_t slotIdx) { ++g_tapCount; if (mode == sunkpint::ShellMode::kDungeon) { g_armedCardSlot = static_cast<int8_t>(slotIdx); refreshIsoHighlights(); if (g_isoReady) g_iso.render(g_room); } if (g_audioReady) g_audio.playTone(static_cast<uint16_t>(520U + slotIdx * 70U), 35); }
 void onShellCardPlayed(uint8_t slotIdx) { ++g_tapCount; if (slotIdx >= sunkpint::kStarterDeckSize || !g_activeHand[slotIdx]) return; uint8_t tc = g_room.entities[0].col, tr = g_room.entities[0].row; if (g_activeHand[slotIdx]->kind == sunkpint::CardKind::kAttack) { const int8_t f = sunkpint::CombatEngine::findNearestTargetInRange(g_room, *g_activeHand[slotIdx]); if (f > 0) { tc = g_room.entities[f].col; tr = g_room.entities[f].row; } } castCardAt(slotIdx, tc, tr); }
 void onShellCardDiscarded(uint8_t slotIdx) { ++g_tapCount; if (slotIdx >= sunkpint::kStarterDeckSize) return; disarmCardSelection(true); g_ui.animateCardDiscard(slotIdx, true); cycleHandSlot(slotIdx); refreshIsoHighlights(); refreshDungeonHud(); if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room); }
@@ -635,6 +661,7 @@ void setup() {
 void loop() {
     DisplayDriver::tick(); g_audio.tick(); g_net.tick();
     g_ai.tick(isSafeForFlashWrite()); g_voice.tick(isSafeForFlashWrite());
+    serviceBarkeepSpeaking();
     pollSerialCli();
     const uint32_t now = millis();
     serviceHeroWalk(now); serviceLowHpHeartbeat(now);
