@@ -262,11 +262,12 @@ void UiShell::buildTavernScene(lv_obj_t* scr) {
     lblBarkeepBubble_ = makeLabel(barkeepBubble_, UiTheme::fontSmall(), UiColors::kGold, "Welcome to The Sunken Pint!");
     lv_obj_add_flag(barkeepBubble_, LV_OBJ_FLAG_HIDDEN);
 
-    heroTableSwatch_ = makeStaticBox(landmarkBtn_[static_cast<uint8_t>(TavernLandmark::kHeroAtTable)], 10, 12, 24, 24, UiTheme::cardStyle());
+    lv_obj_t* heroBtn = landmarkBtn_[static_cast<uint8_t>(TavernLandmark::kHeroAtTable)];
+    heroTableSwatch_ = makeStaticBox(heroBtn, 12, 14, 22, 22, UiTheme::cardStyle());
     lv_obj_set_style_radius(heroTableSwatch_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_clear_flag(heroTableSwatch_, LV_OBJ_FLAG_CLICKABLE);
-    lblHeroTableName_ = makeLabel(landmarkBtn_[static_cast<uint8_t>(TavernLandmark::kHeroAtTable)], UiTheme::fontSmall(), UiColors::kGold, "Keg-Knight");
-    lv_obj_align(lblHeroTableName_, LV_ALIGN_BOTTOM_MID, 0, -8);
+    lblHeroTableName_ = makeLabel(heroBtn, UiTheme::fontSmall(), UiColors::kGold, "Keg-Knight");
+    lv_obj_align(lblHeroTableName_, LV_ALIGN_BOTTOM_MID, 0, -10);
 
     lv_obj_t* btnQuickMute = makeActionBtn(tavernScene_, 46, 356, 118, 46, UiTheme::btnSlateStyle(), "AUDIO", &lblMute_);
     lv_obj_add_event_cb(btnQuickMute, onMuteBtnEvent, LV_EVENT_CLICKED, this);
@@ -293,8 +294,10 @@ void UiShell::refreshTavernScene() {
 
     if (lblHeroTableName_ != nullptr) {
         lv_label_set_text(lblHeroTableName_, (activeClass_ != nullptr) ? activeClass_->name : "Keg-Knight");
+        lv_obj_align(lblHeroTableName_, LV_ALIGN_BOTTOM_MID, 0, -10);
     }
     if (heroTableSwatch_ != nullptr) {
+        lv_obj_set_pos(heroTableSwatch_, 12, 14);
         lv_obj_set_style_bg_color(heroTableSwatch_, lv_color_hex(accentHexForClass(activeClass_)), LV_PART_MAIN);
         lv_obj_set_style_border_color(heroTableSwatch_, lv_color_hex(UiColors::kGold), LV_PART_MAIN);
     }
