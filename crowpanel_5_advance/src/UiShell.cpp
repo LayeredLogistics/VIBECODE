@@ -15,6 +15,8 @@ namespace {
 constexpr lv_coord_t kDragDeadbandPx = 14;
 constexpr lv_coord_t kMaxCarouselPx  = 56;
 constexpr lv_coord_t kStepShiftStep  = 28;
+constexpr uint32_t   kRoomPulseMs    = 260;
+constexpr uint32_t   kFloorBannerMs  = 1350;
 
 struct TavernSlotPreset {
     const char* title;
@@ -171,6 +173,8 @@ void UiShell::setDungeonHand(const CardDef* const cards[kDockSlotCount], uint8_t
 
 void UiShell::setAvailableAp(uint8_t availableAp) {
     availableAp_ = availableAp;
+    hudAp_       = availableAp;
+    if (initialized_) refreshCornerStatsBubble();
     if (!initialized_ || mode_ != ShellMode::kDungeon) return;
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
         const CardDef* c = dungeonHand_[i];
@@ -191,6 +195,70 @@ int8_t UiShell::selectedDockSlot() const { return selectedSlot_; }
 
 void UiShell::setDungeonRoomBadge(const char* text) {
     if (initialized_ && lblHudRoom_ != nullptr && text != nullptr) lv_label_set_text(lblHudRoom_, text);
+}
+
+void UiShell::notifyRoomOrFloorChange(uint8_t floorNum, uint8_t roomNum, const char* floorBannerText) {
+    if (!hasFrState_) {
+        hasFrState_   = true;
+        lastFloorNum_ = floorNum;
+        lastRoomNum_  = roomNum;
+        return;
+    }
+    const bool newFloor = (floorNum != lastFloorNum_);
+    const bool newRoom  = newFloor || (roomNum != lastRoomNum_);
+    lastFloorNum_ = floorNum;
+    lastRoomNum_  = roomNum;
+    if (!initialized_ || !newRoom) return;
+
+    if (newFloor) {
+        triggerRoomPulseR3();
+        char defBanner[48];
+        std::snprintf(defBanner, sizeof(defBanner), "FLOOR %u — DEEPER CELLARS", static_cast<unsigned>(floorNum));
+        triggerFloorBannerR2((floorBannerText != nullptr && floorBannerText[0] != '\0') ? floorBannerText : defBanner);
+        if (cb_.onRoomOrFloorCue != nullptr) cb_.onRoomOrFloorCue(true);
+    } else {
+        triggerRoomPulseR3();
+        if (cb_.onRoomOrFloorCue != nullptr) cb_.onRoomOrFloorCue(false);
+    }
+}
+
+void UiShell::triggerRoomPulseR3() {
+    if (hudRoomPill_ == nullptr) return;
+    lv_obj_set_style_border_color(hudRoomPill_, lv_color_hex(UiColors::kGold), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(hudRoomPill_, lv_color_hex(UiColors::kBrassDark), LV_PART_MAIN);
+    lv_anim_del(hudRoomPill_, execPillPulse);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, hudRoomPill_);
+    lv_anim_set_exec_cb(&a, execPillPulse);
+    lv_anim_set_values(&a, 276, 256);
+    lv_anim_set_time(&a, kRoomPulseMs);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+void UiShell::triggerFloorBannerR2(const char* bannerText) {
+    if (hudFloorBanner_ == nullptr || lblHudFloorBanner_ == nullptr || bannerText == nullptr) return;
+    lv_label_set_text(lblHudFloorBanner_, bannerText);
+    lv_obj_clear_flag(hudFloorBanner_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(hudFloorBanner_);
+    lv_anim_del(hudFloorBanner_, execBannerOpa);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, hudFloorBanner_);
+    lv_anim_set_exec_cb(&a, execBannerOpa);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_delay(&a, kFloorBannerMs / 2U);
+    lv_anim_set_time(&a, kFloorBannerMs / 2U);
+    lv_anim_set_ready_cb(&a, onBannerDone);
+    lv_anim_start(&a);
+}
+
+void UiShell::refreshCornerStatsBubble() {
+    if (!initialized_ || lblHudHp_ == nullptr || lblHudAp_ == nullptr || lblHudGold_ == nullptr) return;
+    lv_label_set_text_fmt(lblHudHp_, "HP %u", static_cast<unsigned>(hudHp_));
+    lv_label_set_text_fmt(lblHudAp_, "AP %u", static_cast<unsigned>(hudAp_));
+    lv_label_set_text_fmt(lblHudGold_, "%luG", static_cast<unsigned long>(hudGold_));
 }
 
 void UiShell::setDungeonAction(const char* label, bool isAleStop) {
@@ -272,7 +340,11 @@ void UiShell::applyCarouselOffset(lv_coord_t offsetX, bool animate) {
 }
 
 void UiShell::updateTopBar(const TopBarState& state) {
+    hudHp_   = state.hp;
+    hudAp_   = state.ap;
+    hudGold_ = state.gold;
     if (!initialized_) return;
+    refreshCornerStatsBubble();
     lv_obj_set_style_text_color(lblRoleSeat_, lv_color_hex(state.isMaster ? UiColors::kGold : UiColors::kTextParchment), LV_PART_MAIN);
     lv_label_set_text_fmt(lblRoleSeat_, "%s S%u | %s",
                           state.isMaster ? "MASTER" : "PLAYER",
@@ -575,10 +647,28 @@ void UiShell::buildStage(lv_obj_t* scr) {
 }
 
 void UiShell::buildDungeonHud() {
+    hudStatsBubble_ = makeGlassPill(stage_, UiColors::kBorderIron);
+    lv_obj_set_size(hudStatsBubble_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_pos(hudStatsBubble_, 10, 8);
+    lblHudHp_   = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kCrimson, "HP 24");
+    lv_obj_set_pos(lblHudHp_, 0, 0);
+    lblHudAp_   = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kArcane, "AP 6");
+    lv_obj_set_pos(lblHudAp_, 62, 0);
+    lblHudGold_ = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kGold, "50G");
+    lv_obj_set_pos(lblHudGold_, 118, 0);
+
     hudRoomPill_ = makeGlassPill(stage_, UiColors::kBorderBrass);
     lv_obj_set_size(hudRoomPill_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_align(hudRoomPill_, LV_ALIGN_TOP_LEFT, 10, 8);
-    lblHudRoom_ = makeLabel(hudRoomPill_, UiTheme::fontSmall(), UiColors::kGold, "CELLAR F1-R1  |  TORCH R2");
+    lv_obj_set_pos(hudRoomPill_, 10, 40);
+    lblHudRoom_ = makeLabel(hudRoomPill_, UiTheme::fontSmall(), UiColors::kGold, "F1-R1");
+
+    hudFloorBanner_ = makeGlassPill(stage_, UiColors::kGold);
+    lv_obj_set_style_bg_color(hudFloorBanner_, lv_color_hex(UiColors::kBrassDark), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(hudFloorBanner_, LV_OPA_90, LV_PART_MAIN);
+    lv_obj_set_size(hudFloorBanner_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_align(hudFloorBanner_, LV_ALIGN_TOP_MID, 0, 10);
+    lblHudFloorBanner_ = makeLabel(hudFloorBanner_, UiTheme::fontMedium(), UiColors::kGold, "");
+    lv_obj_add_flag(hudFloorBanner_, LV_OBJ_FLAG_HIDDEN);
 
     hudToastPill_ = makeGlassPill(stage_, UiColors::kBorderIron);
     lv_obj_set_size(hudToastPill_, 256, 62);
@@ -597,6 +687,7 @@ void UiShell::buildDungeonHud() {
     lv_obj_align(btnDungeonAction_, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
     lv_obj_add_event_cb(btnDungeonAction_, onDungeonActionEvent, LV_EVENT_CLICKED, this);
 
+    lv_obj_add_flag(hudStatsBubble_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(hudRoomPill_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(hudToastPill_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(btnDungeonAction_, LV_OBJ_FLAG_HIDDEN);
@@ -757,6 +848,11 @@ void UiShell::buildShameModal(lv_obj_t* scr) {
 
 void UiShell::applyModeVisuals() {
     const bool inDungeon = (mode_ == ShellMode::kDungeon);
+    if (topBar_ != nullptr) {
+        if (inDungeon) lv_obj_add_flag(topBar_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(topBar_, LV_OBJ_FLAG_HIDDEN);
+    }
+
     if (inDungeon) {
         lv_obj_add_flag(rightPanel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(lblStageBanner_, LV_OBJ_FLAG_HIDDEN);
@@ -766,19 +862,26 @@ void UiShell::applyModeVisuals() {
         lv_obj_add_flag(btnAiGen_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(btnHearRumor_, LV_OBJ_FLAG_HIDDEN);
 
-        lv_obj_set_size(stage_, UiLayout::kScreenW, UiLayout::kStageH);
+        lv_obj_set_pos(stage_, 0, 0);
+        lv_obj_set_size(stage_, UiLayout::kScreenW, UiLayout::kScreenH - UiLayout::kBottomDockH);
         lv_obj_set_style_pad_all(stage_, 0, LV_PART_MAIN);
         lv_obj_set_pos(stageViewport_, 0, 0);
-        lv_obj_set_size(stageViewport_, UiLayout::kScreenW, UiLayout::kStageH);
+        lv_obj_set_size(stageViewport_, UiLayout::kScreenW, UiLayout::kScreenH - UiLayout::kBottomDockH);
         lv_obj_set_style_border_width(stageViewport_, 0, LV_PART_MAIN);
         lv_obj_set_style_radius(stageViewport_, 0, LV_PART_MAIN);
 
+        refreshCornerStatsBubble();
+        lv_obj_clear_flag(hudStatsBubble_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(hudRoomPill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(hudToastPill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(btnDungeonAction_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(hudStatsBubble_);
         lv_obj_move_foreground(hudRoomPill_);
         lv_obj_move_foreground(hudToastPill_);
         lv_obj_move_foreground(btnDungeonAction_);
+        if (hudFloorBanner_ != nullptr && !lv_obj_has_flag(hudFloorBanner_, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_move_foreground(hudFloorBanner_);
+        }
         lv_obj_move_foreground(bottomDock_);
         setInspectorText("CELLAR DELVE", "Tap card to lift & highlight.\nTap again or tap target tile.");
     } else {
@@ -789,10 +892,13 @@ void UiShell::applyModeVisuals() {
         lv_obj_clear_flag(btnAiGen_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(btnHearRumor_, LV_OBJ_FLAG_HIDDEN);
 
+        lv_obj_add_flag(hudStatsBubble_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(hudRoomPill_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(hudFloorBanner_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(hudToastPill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(btnDungeonAction_, LV_OBJ_FLAG_HIDDEN);
 
+        lv_obj_set_pos(stage_, 0, UiLayout::kTopBarH);
         lv_obj_set_size(stage_, UiLayout::kStageW, UiLayout::kStageH);
         lv_obj_set_style_pad_all(stage_, 12, LV_PART_MAIN);
         lv_obj_set_pos(stageViewport_, 0, 56);
@@ -894,18 +1000,12 @@ void UiShell::selectDockSlot(uint8_t idx) {
 }
 
 void UiShell::handleDockTap(uint8_t slotIdx) {
-    if (suppressTap_) {
-        suppressTap_ = false;
-        return;
-    }
+    if (suppressTap_) { suppressTap_ = false; return; }
     if (slotIdx >= kDockSlotCount) return;
     if (mode_ == ShellMode::kDungeon && selectedSlot_ == static_cast<int8_t>(slotIdx) && dungeonHand_[slotIdx] != nullptr) {
         const CardDef* card = dungeonHand_[slotIdx];
         const bool playable = (card->kind != CardKind::kCurse) && (availableAp_ >= card->apCost);
-        if (playable && cb_.onCardPlayed != nullptr) {
-            cb_.onCardPlayed(slotIdx);
-            return;
-        }
+        if (playable && cb_.onCardPlayed != nullptr) { cb_.onCardPlayed(slotIdx); return; }
         clearDockSelection();
         setInspectorText("CELLAR DELVE", "Card unselected. Tap card to lift & aim.");
         return;
@@ -926,39 +1026,45 @@ void UiShell::handleDockPointerEvent(lv_event_t* e) {
     lv_indev_get_point(indev, &pt);
 
     if (code == LV_EVENT_PRESSED) {
-        dockDragging_  = true;
-        suppressTap_   = false;
-        dragStartX_    = pt.x;
-        dragStartOffX_ = carouselOffX_;
+        dockDragging_ = true; suppressTap_ = false; dragStartX_ = pt.x; dragStartOffX_ = carouselOffX_;
     } else if (code == LV_EVENT_PRESSING && dockDragging_) {
         const lv_coord_t dx = pt.x - dragStartX_;
-        if (std::abs(dx) >= kDragDeadbandPx) {
-            suppressTap_ = true;
-            applyCarouselOffset(dragStartOffX_ + dx, false);
-        }
+        if (std::abs(dx) >= kDragDeadbandPx) { suppressTap_ = true; applyCarouselOffset(dragStartOffX_ + dx, false); }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (dockDragging_) {
             const lv_coord_t dx = pt.x - dragStartX_;
             dockDragging_ = false;
-            if (std::abs(dx) >= kDragDeadbandPx) {
-                stepDockSelection((dx < 0) ? 1 : -1);
-            } else {
-                applyCarouselOffset(carouselOffX_, true);
-            }
+            if (std::abs(dx) >= kDragDeadbandPx) stepDockSelection((dx < 0) ? 1 : -1);
+            else applyCarouselOffset(carouselOffX_, true);
         }
     }
 }
 
-void UiShell::onDockCardTapped(uint8_t slotIdx, void* userData) {
-    auto* self = static_cast<UiShell*>(userData);
-    if (self != nullptr) self->handleDockTap(slotIdx);
+void UiShell::execPillPulse(void* var, int32_t value) {
+    auto* pill = static_cast<lv_obj_t*>(var);
+    if (pill == nullptr) return;
+    lv_obj_set_width(pill, static_cast<lv_coord_t>(value));
+    if (value <= 258) {
+        lv_obj_set_style_border_color(pill, lv_color_hex(UiColors::kBorderBrass), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(pill, lv_color_hex(UiColors::kBgPanel), LV_PART_MAIN);
+    }
 }
 
-void UiShell::onDockPointerEvent(lv_event_t* e) {
-    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
-    if (self != nullptr) self->handleDockPointerEvent(e);
+void UiShell::execBannerOpa(void* var, int32_t value) {
+    auto* banner = static_cast<lv_obj_t*>(var);
+    if (banner != nullptr) lv_obj_set_style_opa(banner, static_cast<lv_opa_t>(value), LV_PART_MAIN);
 }
 
+void UiShell::onBannerDone(lv_anim_t* anim) {
+    auto* banner = static_cast<lv_obj_t*>(anim->var);
+    if (banner != nullptr) {
+        lv_obj_add_flag(banner, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_opa(banner, LV_OPA_COVER, LV_PART_MAIN);
+    }
+}
+
+void UiShell::onDockCardTapped(uint8_t slotIdx, void* userData) { auto* s = static_cast<UiShell*>(userData); if (s) s->handleDockTap(slotIdx); }
+void UiShell::onDockPointerEvent(lv_event_t* e) { auto* s = static_cast<UiShell*>(lv_event_get_user_data(e)); if (s) s->handleDockPointerEvent(e); }
 void UiShell::onDockGestureEvent(lv_event_t* e) {
     auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
     if (self == nullptr) return;

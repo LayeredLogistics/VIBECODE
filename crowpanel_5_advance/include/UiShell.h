@@ -37,6 +37,7 @@ struct ShellCallbacks {
     void (*onAdjustVoiceVol)(int8_t deltaPct)                 = nullptr;
     void (*onTestAudio)()                                     = nullptr;
     void (*onReloadFs)()                                      = nullptr;
+    void (*onRoomOrFloorCue)(bool isNewFloor)                 = nullptr;
 };
 
 struct TopBarState {
@@ -99,6 +100,7 @@ public:
     int8_t selectedDockSlot() const;
 
     void setDungeonRoomBadge(const char* text);
+    void notifyRoomOrFloorChange(uint8_t floorNum, uint8_t roomNum, const char* floorBannerText = nullptr);
     void setDungeonAction(const char* label, bool isAleStop);
     void setBountyStatus(const char* subtitle, const char* badge);
     void setGossipCount(uint8_t count);
@@ -169,11 +171,17 @@ private:
     void applyModeVisuals();
     void refreshStageViewport();
     void refreshDockCards();
+    void refreshCornerStatsBubble();
+    void triggerRoomPulseR3();
+    void triggerFloorBannerR2(const char* bannerText);
     void applyCarouselOffset(lv_coord_t offsetX, bool animate);
     void selectDockSlot(uint8_t idx);
     void handleDockTap(uint8_t slotIdx);
     void handleDockPointerEvent(lv_event_t* e);
 
+    static void execPillPulse(void* var, int32_t value);
+    static void execBannerOpa(void* var, int32_t value);
+    static void onBannerDone(lv_anim_t* anim);
     static void onDockCardTapped(uint8_t slotIdx, void* userData);
     static void onDockPointerEvent(lv_event_t* e);
     static void onDockGestureEvent(lv_event_t* e);
@@ -214,6 +222,12 @@ private:
     bool           initialized_    = false;
     bool           dockDragging_   = false;
     bool           suppressTap_    = false;
+    bool           hasFrState_     = false;
+    uint8_t        lastFloorNum_   = 1;
+    uint8_t        lastRoomNum_    = 1;
+    uint16_t       hudHp_          = 24;
+    uint8_t        hudAp_          = 6;
+    uint32_t       hudGold_        = 50;
     lv_coord_t     dragStartX_     = 0;
     lv_coord_t     dragStartOffX_  = 0;
     lv_coord_t     carouselOffX_   = 0;
@@ -251,8 +265,14 @@ private:
     lv_obj_t* btnAiGen_          = nullptr;
     lv_obj_t* btnHearRumor_      = nullptr;
 
+    lv_obj_t* hudStatsBubble_    = nullptr;
+    lv_obj_t* lblHudHp_          = nullptr;
+    lv_obj_t* lblHudAp_          = nullptr;
+    lv_obj_t* lblHudGold_        = nullptr;
     lv_obj_t* hudRoomPill_       = nullptr;
     lv_obj_t* lblHudRoom_        = nullptr;
+    lv_obj_t* hudFloorBanner_    = nullptr;
+    lv_obj_t* lblHudFloorBanner_ = nullptr;
     lv_obj_t* hudToastPill_      = nullptr;
     lv_obj_t* lblHudToastTitle_  = nullptr;
     lv_obj_t* lblHudToastBody_   = nullptr;

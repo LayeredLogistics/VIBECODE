@@ -11,11 +11,9 @@ constexpr uint8_t    kIsoCols        = 5;
 constexpr uint8_t    kIsoRows        = 4;
 constexpr uint8_t    kIsoMaxEntities = 8;
 
-// Full-bleed Dungeon stage viewport (800x316 with 4px margin on each side)
 constexpr lv_coord_t kIsoCanvasW     = 792;
 constexpr lv_coord_t kIsoCanvasH     = 308;
 
-// Lightweight IsoEntity status effect bitmask (Goal 8.1)
 constexpr uint8_t kStatusTipsy    = (1U << 0);
 constexpr uint8_t kStatusBurning  = (1U << 1);
 constexpr uint8_t kStatusPoisoned = (1U << 2);
@@ -23,14 +21,14 @@ constexpr uint8_t kStatusStunned  = (1U << 3);
 constexpr uint8_t kStatusMarked   = (1U << 4);
 
 enum class HeroSpriteStyle : uint8_t {
-    kKegKnight       = 0,
-    kHexSlinger      = 1,
+    kKegKnight        = 0,
+    kHexSlinger       = 1,
     kBackAlleyBastard = 2,
-    kPlagueBarber    = 3,
-    kTaxCollector    = 4,
-    kBarrelMancer    = 5,
-    kDoomBard        = 6,
-    kFeralJanitor    = 7
+    kPlagueBarber     = 3,
+    kTaxCollector     = 4,
+    kBarrelMancer     = 5,
+    kDoomBard         = 6,
+    kFeralJanitor     = 7
 };
 
 enum class IsoTileType : uint8_t {
@@ -172,6 +170,7 @@ private:
     void drawFriendlySprite(const IsoEntity& entity, int32_t cx, int32_t cy);
     void drawFoeSprite(const IsoEntity& entity, int32_t cx, int32_t cy);
     void drawEntity(const IsoEntity& entity, IsoVisibility vis);
+    void syncNameplates(const IsoRoomState& room);
 
     static lv_color_t shadeForVisibility(lv_color_t base, IsoVisibility vis);
     static void onCanvasClicked(lv_event_t* e);
@@ -180,8 +179,11 @@ private:
     static void execPopupOpa(void* var, int32_t val);
     static void onPopupDone(lv_anim_t* anim);
 
+    static constexpr uint8_t kMaxNameplates = 6;
+
     lv_obj_t*          canvas_;
     lv_obj_t*          popupLabel_;
+    lv_obj_t*          nameplateLbl_[kMaxNameplates];
     lv_color_t*        canvasBuf_;
     IsoTileTapCallback onTileTap_;
     void*              userData_;

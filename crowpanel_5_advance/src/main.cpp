@@ -656,6 +656,7 @@ void refreshDungeonHud() {
                       static_cast<unsigned>(g_drawCount), static_cast<unsigned>(g_discardCount));
     }
     g_ui.setDungeonRoomBadge(badge);
+    g_ui.notifyRoomOrFloorChange(g_room.floorNum, g_room.roomNum);
     const bool nearAle = isHeroNearTile(sunkpint::IsoTileType::kAleStop);
     g_ui.setDungeonAction(nearAle ? "ALE STOP" : "END TURN", nearAle);
 }
@@ -988,7 +989,6 @@ void breachToNextRoom(bool allowEncounter) {
         if (g_audioReady) g_audio.playTestChime();
         return;
     }
-    if (g_audioReady) g_audio.playTone(600, 60);
     servicePendingMischiefHazard();
     if (allowEncounter && g_ui.mode() == sunkpint::ShellMode::kDungeon && ((makeSeed() % 100U) < 65U)) triggerRandomEncounter();
 }
@@ -1206,6 +1206,12 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
     cycleHandSlot(slotIdx);
 
     if (res.kills > 0U) { g_tavern.recordKill(res.kills); g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills); refreshTavernDockUi(); scheduleHeroSave(); }
+
+    if (g_isoReady) {
+        if (res.boozeBlast || res.kegExploded || card->aoe) g_iso.showPopup(res.focusCol, res.focusRow, "SPLASH!", 0xFF8C24);
+        else if (card->knockback)                          g_iso.showPopup(res.focusCol, res.focusRow, "PUSH!", sunkpint::UiColors::kArcane);
+        else if (res.kills > 0U || card->power >= 5U)      g_iso.showPopup(res.focusCol, res.focusRow, "CRIT!", sunkpint::UiColors::kCrimson);
+    }
 
     if (!g_roomClearedRewarded && sunkpint::CombatEngine::isRoomCleared(g_room)) {
         handleRoomClearedAfterAttack();
@@ -1595,6 +1601,12 @@ void onShellCardDiscarded(uint8_t slotIdx) {
     if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
 }
 
+void onShellRoomOrFloorCue(bool isNewFloor) {
+    if (!g_audioReady) return;
+    if (isNewFloor) g_audio.playDungeonDitty();
+    else g_audio.playTone(660, 40);
+}
+
 void onShellMuteToggled() {
     if (!g_audioReady) return;
     const bool m = !g_audio.isMuted(); g_audio.setMuted(m); g_config.mutableData().muted = m;
@@ -1780,7 +1792,7 @@ void setup() {
         cb.onCycleClass = onShellCycleClass; cb.onAiGenRequested = onShellAiGenRequested;
         cb.onHearRumorRequested = onShellHearRumorRequested; cb.onMuteToggled = onShellMuteToggled;
         cb.onAdjustSfxVol = onShellAdjustSfxVol; cb.onAdjustVoiceVol = onShellAdjustVoiceVol;
-        cb.onTestAudio = onShellTestAudio; cb.onReloadFs = onShellReloadFs;
+        cb.onTestAudio = onShellTestAudio; cb.onReloadFs = onShellReloadFs; cb.onRoomOrFloorCue = onShellRoomOrFloorCue;
         g_ui.init(cb); g_ui.setMasterMode(g_config.isMaster());
         g_isoReady = g_iso.init(g_ui.stageContainer(), onIsoTileTapped, nullptr);
         if (!restoreHeroFromSave()) syncActiveClassToUi();
