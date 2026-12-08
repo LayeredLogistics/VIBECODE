@@ -8,8 +8,10 @@
 
 namespace sunkpint {
 
-constexpr uint8_t  kMaxCoopPeers   = 8;
-constexpr uint32_t kMischiefCostG  = 15;
+constexpr uint8_t  kMaxCoopPeers         = 8;
+constexpr uint8_t  kMaxPendingHazards    = 6;
+constexpr uint32_t kMischiefCostG        = 15;
+constexpr uint8_t  kPlayerFlagPartyDelve = 0x04;
 
 struct CoopPeerState {
     bool     online     = false;
@@ -23,6 +25,7 @@ struct CoopPeerState {
     uint16_t maxHp      = 20;
     bool     inDungeon  = false;
     bool     dunceCap   = false;
+    bool     partyDelve = false;
     char     heroName[MeshProto::NODE_NAME_LEN] = "";
 };
 
@@ -51,8 +54,21 @@ public:
     // Removes peers that have not reported within timeoutMs.
     bool pruneStalePeers(uint32_t nowMs, uint32_t timeoutMs = 15000);
 
-    // Syncs remote peers in the same Floor & Room into IsoRoomState as IsoEntityKind::kAlly.
-    uint8_t syncAlliesToRoom(IsoRoomState& room, uint8_t floorNum, uint8_t roomNum) const;
+    // Syncs remote party peers in the same Floor & Room into IsoRoomState as IsoEntityKind::kAlly.
+    uint8_t syncAlliesToRoom(IsoRoomState& room,
+                             uint8_t floorNum,
+                             uint8_t roomNum,
+                             bool partyMode = true) const;
+
+    // Builds/applies shared monster HP state for Party delvers in the same Floor & Room.
+    static MeshProto::PartyRoomSyncPayload buildRoomSync(const IsoRoomState& room, uint8_t seatId);
+    static bool applyRoomSync(IsoRoomState& room, const MeshProto::PartyRoomSyncPayload& sync);
+
+    // Persistent Mischief hazards queued while no local delve is active (tripped on next delve).
+    bool    queuePendingMischief(const MeshProto::MischiefCastPayload& cast);
+    bool    popPendingMischief(MeshProto::MischiefCastPayload& outCast);
+    uint8_t pendingMischiefCount() const;
+    void    clearPendingMischief();
 
     // Applies an incoming Mischief Card onto the active Dungeon room.
     static MischiefOutcome applyMischief(IsoRoomState& room,
@@ -62,10 +78,13 @@ public:
     static const char* mischiefName(MeshProto::MischiefKind kind);
 
     uint8_t delvingPeerCount() const;
+    uint8_t partyDelvingPeerCount() const;
     const CoopPeerState* peerAt(uint8_t idx) const;
 
 private:
-    CoopPeerState peers_[kMaxCoopPeers]{};
+    CoopPeerState                 peers_[kMaxCoopPeers]{};
+    MeshProto::MischiefCastPayload hazards_[kMaxPendingHazards]{};
+    uint8_t                       hazardCount_ = 0;
 };
 
 }  // namespace sunkpint

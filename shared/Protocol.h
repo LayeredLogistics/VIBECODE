@@ -15,6 +15,7 @@ constexpr uint8_t  PROTOCOL_VERSION = 0x01;
 constexpr size_t   MAX_PAYLOAD_SIZE = 200;   // Safe for SX1262 LoRa & ESP-NOW (250B max)
 constexpr size_t   NODE_NAME_LEN    = 16;
 constexpr size_t   SHORT_NAME_LEN   = 5;     // 4 chars + null terminator
+constexpr uint8_t  MAX_SYNC_MONSTERS = 4;
 
 // ============================================================================
 // 2. NODE ROLES & MESSAGE TYPES
@@ -36,6 +37,7 @@ enum class MsgType : uint8_t {
     PLAYER_STATUS   = 0x07,  // Live player seat telemetry (floor, room, tile, HP, gold, strikes)
     MISCHIEF_CAST   = 0x08,  // Remote Mischief Card cast from Tavern into an active delve
     DAILY_SEED      = 0x09,  // Retained Master daily world seed & dungeon layout rules
+    PARTY_ROOM_SYNC = 0x0A,  // Shared party monster HP & room state sync over MQTT
     ACK             = 0x7F   // Packet acknowledgment
 };
 
@@ -123,7 +125,7 @@ struct PlayerStatusPayload {
     uint16_t hp;
     uint16_t maxHp;
     uint32_t totalGold;
-    uint8_t  flags;          // bit0 = inDungeon, bit1 = dunceCap
+    uint8_t  flags;          // bit0 = inDungeon, bit1 = dunceCap, bit2 = partyDelve
     uint8_t  heroCol;        // 0..4 on 5x4 isometric grid
     uint8_t  heroRow;        // 0..3 on 5x4 isometric grid
     char     heroName[NODE_NAME_LEN];
@@ -147,6 +149,15 @@ struct DailySeedPayload {
     uint8_t  rolloverHour;   // Scheduled Master rollover hour (0..23)
     uint8_t  rolloverMinute; // Scheduled Master rollover minute (0..59)
     uint8_t  flags;          // Reserved for daily rule modifiers
+};
+
+struct PartyRoomSyncPayload {
+    uint8_t  srcSeatId;      // Sender seat (1..8)
+    uint8_t  floorNum;       // Cellar floor
+    uint8_t  roomNum;        // Cellar room (1..5)
+    uint8_t  monsterCount;   // Active monster slots included (0..MAX_SYNC_MONSTERS)
+    uint16_t monsterHp[MAX_SYNC_MONSTERS];
+    uint8_t  flags;          // Reserved
 };
 
 struct AckPayload {
@@ -174,6 +185,7 @@ static_assert(sizeof(NodeCommandPayload) <= MAX_PAYLOAD_SIZE, "NodeCommandPayloa
 static_assert(sizeof(PlayerStatusPayload) <= MAX_PAYLOAD_SIZE, "PlayerStatusPayload exceeds MTU");
 static_assert(sizeof(MischiefCastPayload) <= MAX_PAYLOAD_SIZE, "MischiefCastPayload exceeds MTU");
 static_assert(sizeof(DailySeedPayload) <= MAX_PAYLOAD_SIZE, "DailySeedPayload exceeds MTU");
+static_assert(sizeof(PartyRoomSyncPayload) <= MAX_PAYLOAD_SIZE, "PartyRoomSyncPayload exceeds MTU");
 
 // ============================================================================
 // 4. INLINE CRC16-CCITT (0x1021, INIT 0xFFFF) & FRAME HELPERS
@@ -193,8 +205,6 @@ static inline uint16_t computeCrc16(const uint8_t* data, size_t len) {
     return crc;
 }
 
-// Packs a typed payload into a Frame, sets header fields, and appends CRC16.
-// Returns total serialized wire byte length (header + payload + 2-byte CRC), or 0 on overflow.
 template <typename T>
 static inline size_t packFrame(
     Frame& outFrame,
@@ -220,20 +230,16 @@ static inline size_t packFrame(
 
     std::memcpy(outFrame.payload, &payloadStruct, pLen);
 
-    // Compute CRC across contiguous header + active payload bytes
     const size_t bodyLen = sizeof(PacketHeader) + pLen;
     const uint8_t* rawBytes = reinterpret_cast<const uint8_t*>(&outFrame.header);
     const uint16_t crc = computeCrc16(rawBytes, bodyLen);
 
-    // Store CRC immediately after the active payload bytes for wire transmission
     std::memcpy(outFrame.payload + pLen, &crc, sizeof(uint16_t));
     outFrame.crc16 = crc;
 
     return bodyLen + sizeof(uint16_t);
 }
 
-// Validates a raw byte buffer received over UART, ESP-NOW, or LoRa.
-// Returns true if sync bytes, version, length, and CRC16 all match.
 static inline bool validateRawFrame(const uint8_t* rawBuf, size_t totalLen, Frame& outFrame) {
     if (totalLen < sizeof(PacketHeader) + sizeof(uint16_t)) {
         return false;

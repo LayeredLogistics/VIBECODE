@@ -70,6 +70,7 @@ uint32_t g_heroSaveRequestMs   = 0;
 bool     g_worldSavePending    = false;
 uint32_t g_worldSaveRequestMs  = 0;
 bool     g_dailySeedPublished  = false;
+bool     g_partyDelveMode      = false;
 
 // Goal 7.2c: Leaderboard Trophies & 1-per-day Continued Re-Dive state
 uint16_t g_trophies             = 0;
@@ -133,6 +134,7 @@ void scheduleWorldSave();
 void triggerHeroKnockout();
 void applyShellModeHooks(sunkpint::ShellMode mode);
 void breachToNextRoom(bool allowEncounter);
+void applyIncomingMischief(const MeshProto::MischiefCastPayload& cast);
 
 uint32_t readEfuseNodeId() {
     uint8_t mac[6] = {0};
@@ -400,10 +402,33 @@ sunkpint::HeroSaveSnapshot* allocSaveSnapshot() {
     return snap;
 }
 
-void applyIncomingMischief(const MeshProto::MischiefCastPayload& cast) {
+void servicePendingMischiefHazard() {
     if (g_ui.mode() != sunkpint::ShellMode::kDungeon) return;
+    MeshProto::MischiefCastPayload pending{};
+    if (g_coop.popPendingMischief(pending)) {
+        Serial.printf("[MISCHIEF] Tripped persistent cellar hazard: %s (%u remaining)\n",
+                      sunkpint::CoopEngine::mischiefName(static_cast<MeshProto::MischiefKind>(pending.mischiefKind)),
+                      static_cast<unsigned>(g_coop.pendingMischiefCount()));
+        applyIncomingMischief(pending);
+    }
+}
+
+void applyIncomingMischief(const MeshProto::MischiefCastPayload& cast) {
     const uint8_t localSeat = g_config.data().seatId;
     if (cast.dstSeatId != 0U && cast.dstSeatId != localSeat) return;
+
+    // Goal 7.2e: If not currently delving, persist as a dungeon hazard until tripped!
+    if (g_ui.mode() != sunkpint::ShellMode::kDungeon) {
+        if (g_coop.queuePendingMischief(cast)) {
+            g_tavern.addGossip("Cellar trap armed: %s (%u pending)!",
+                               sunkpint::CoopEngine::mischiefName(static_cast<MeshProto::MischiefKind>(cast.mischiefKind)),
+                               static_cast<unsigned>(g_coop.pendingMischiefCount()));
+            refreshTavernDockUi();
+            Serial.printf("[MISCHIEF] Queued persistent dungeon hazard (%u pending)\n",
+                          static_cast<unsigned>(g_coop.pendingMischiefCount()));
+        }
+        return;
+    }
 
     const sunkpint::MischiefOutcome out = sunkpint::CoopEngine::applyMischief(g_room, cast, makeSeed());
     if (!out.applied) return;
@@ -481,7 +506,17 @@ void onNetFrameRx(const MeshProto::Frame& frame, void*) {
             std::memcpy(&ps, frame.payload, sizeof(MeshProto::PlayerStatusPayload));
             if (g_coop.updatePeer(ps, g_config.data().seatId, now) &&
                 g_ui.mode() == sunkpint::ShellMode::kDungeon) {
-                g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
+                g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
+                if (g_isoReady) g_iso.render(g_room);
+            }
+        } else if (msgType == MeshProto::MsgType::PARTY_ROOM_SYNC &&
+                   frame.header.payloadLen >= sizeof(MeshProto::PartyRoomSyncPayload)) {
+            MeshProto::PartyRoomSyncPayload rs{};
+            std::memcpy(&rs, frame.payload, sizeof(MeshProto::PartyRoomSyncPayload));
+            if (g_partyDelveMode && rs.srcSeatId != g_config.data().seatId &&
+                g_ui.mode() == sunkpint::ShellMode::kDungeon &&
+                sunkpint::CoopEngine::applyRoomSync(g_room, rs)) {
+                refreshIsoHighlights();
                 if (g_isoReady) g_iso.render(g_room);
             }
         } else if (msgType == MeshProto::MsgType::MISCHIEF_CAST &&
@@ -741,30 +776,31 @@ void rebuildDungeonHand() {
 void refreshDungeonHud() {
     if (!g_displayReady) return;
     const bool isBoss = sunkpint::ExplorationEngine::isBossRoom(g_room.roomNum);
+    const char* modeTag = g_partyDelveMode ? "PTY" : "SOLO";
     char badge[64];
     if (g_inContinuedDive) {
-        std::snprintf(badge, sizeof(badge), "F%u-R%u [REDIVE x%u] | TRC %u | BLK %u",
+        std::snprintf(badge, sizeof(badge), "F%u-R%u [%s RDx%u] | TRC %u | BLK %u",
                       static_cast<unsigned>(g_room.floorNum),
                       static_cast<unsigned>(g_room.roomNum),
+                      modeTag,
                       static_cast<unsigned>(g_reDiveDepth),
                       static_cast<unsigned>(g_torchFuel),
                       static_cast<unsigned>(g_combatState.block));
     } else if (g_combatState.block > 0U) {
-        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s | TORCH %u/%u | BLK %u",
+        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s [%s] | TRC %u | BLK %u",
                       static_cast<unsigned>(g_room.floorNum),
                       static_cast<unsigned>(g_dailySeed.totalFloors),
                       static_cast<unsigned>(g_room.roomNum),
-                      isBoss ? " BOSS" : "",
-                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
+                      isBoss ? " BOSS" : "", modeTag,
+                      static_cast<unsigned>(g_torchFuel),
                       static_cast<unsigned>(g_combatState.block));
     } else {
-        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s | TORCH %u/%u (R%u)",
+        std::snprintf(badge, sizeof(badge), "F%u/%u-R%u%s [%s] | TRC %u/%u",
                       static_cast<unsigned>(g_room.floorNum),
                       static_cast<unsigned>(g_dailySeed.totalFloors),
                       static_cast<unsigned>(g_room.roomNum),
-                      isBoss ? " BOSS" : "",
-                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()),
-                      static_cast<unsigned>(g_room.torchRadius));
+                      isBoss ? " BOSS" : "", modeTag,
+                      static_cast<unsigned>(g_torchFuel), static_cast<unsigned>(maxTorchFuel()));
     }
     g_ui.setDungeonRoomBadge(badge);
     const bool nearAle = isHeroNearTile(sunkpint::IsoTileType::kAleStop);
@@ -868,7 +904,6 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
         curHp, maxHp, g_gameData, roomSeed
     );
 
-    // Goal 7.2c: Exponential difficulty scaling during active Continued Re-Dive only
     if (g_inContinuedDive && g_reDiveDepth > 0U) {
         uint32_t multPct = 100U;
         const uint8_t steps = (g_reDiveDepth > 6U) ? 6U : g_reDiveDepth;
@@ -885,7 +920,7 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
     }
 
     if (g_room.entityCount > 0U) g_room.entities[0].dunceCap = g_shame.state().dunceCap;
-    g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
+    g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
     refreshIsoHighlights();
     refreshDungeonHud();
     refreshTopBar();
@@ -907,6 +942,25 @@ void grantProceduralDrop(bool isBossDrop) {
     }
     refreshTavernDockUi();
     scheduleHeroSave();
+}
+
+void openDelveModeModal() {
+    g_activeTavernModal = 14;
+    const uint8_t partyPeers = g_coop.partyDelvingPeerCount();
+    const uint8_t hazards    = g_coop.pendingMischiefCount();
+    char body[420];
+    std::snprintf(body, sizeof(body),
+                  "CHOOSE YOUR DELVE MODE (F%u-R%u)\n"
+                  "ACTIVE PARTY DELVERS: %u  |  ARMED TRAPS: %u\n\n"
+                  "DELVE ALONE: Private solo instance of today's cellar.\n"
+                  "JOIN PARTY: Sync allies & shared monster HP over MQTT!",
+                  static_cast<unsigned>(g_floorNum),
+                  static_cast<unsigned>(g_roomNum),
+                  static_cast<unsigned>(partyPeers),
+                  static_cast<unsigned>(hazards));
+    const char* labels[3] = {"DELVE ALONE", "JOIN PARTY", nullptr};
+    const bool enabled[3] = {true, true, false};
+    g_ui.openTavernModal("DELVE MODE", body, sunkpint::UiColors::kArcane, labels, enabled, 2U);
 }
 
 void openFinalBossTrophyModal() {
@@ -942,18 +996,21 @@ void handleFinalBossCleared() {
 }
 
 void openMischiefModal() {
+    if (g_ui.mode() != sunkpint::ShellMode::kTavern) return;
     g_activeTavernModal = 11;
     const uint8_t delvers = g_coop.delvingPeerCount();
+    const uint8_t armed   = g_coop.pendingMischiefCount();
     const bool canAfford  = (g_vault.totalGold() >= sunkpint::kMischiefCostG);
     char body[420];
     std::snprintf(body, sizeof(body),
-                  "REMOTE MISCHIEF CARDS (%luG EACH)  |  DELVING PEERS: %u\n"
-                  "Heckle friends in the Cellar over Wi-Fi/MQTT!\n\n"
+                  "TAVERN-ONLY MISCHIEF (%luG) | DELVERS: %u | ARMED: %u\n"
+                  "Hits active delvers OR persists as a Cellar trap!\n\n"
                   "1) SUDDENLY, BEES!: 4 DMG panic to hero + nearby foes.\n"
                   "2) BUTTERED FLOOR: Greases tiles + 2 DMG slip.\n"
                   "3) MYSTERY MEAT: 50/50 Heal +5 HP or Poison -3 HP.",
                   static_cast<unsigned long>(sunkpint::kMischiefCostG),
-                  static_cast<unsigned>(delvers));
+                  static_cast<unsigned>(delvers),
+                  static_cast<unsigned>(armed));
     const char* labels[3] = {"BEES 15G", "BUTTER 15G", "MEAT 15G"};
     const bool enabled[3] = {canAfford, canAfford, canAfford};
     g_ui.openTavernModal("TAVERN MISCHIEF", body, sunkpint::UiColors::kViolet, labels, enabled, 3U);
@@ -1145,7 +1202,10 @@ void breachToNextRoom(bool allowEncounter) {
     if (g_isoReady) g_iso.showPopup(g_room.entities[0].col, g_room.entities[0].row,
                                     pardoned ? "PARDONED!" : "BREACHED!", sunkpint::UiColors::kGold);
     if (g_audioReady) g_audio.playTone(600, 60);
-    if (allowEncounter && ((makeSeed() % 100U) < 65U)) triggerRandomEncounter();
+    servicePendingMischiefHazard();
+    if (allowEncounter && g_ui.mode() == sunkpint::ShellMode::kDungeon && ((makeSeed() % 100U) < 65U)) {
+        triggerRandomEncounter();
+    }
 }
 
 void syncActiveClassToUi() {
@@ -1289,7 +1349,7 @@ void applyShellModeHooks(sunkpint::ShellMode mode) {
     g_armedCardSlot = -1;
     const bool inDungeon = (mode == sunkpint::ShellMode::kDungeon);
     setDungeonAp(maxApForActiveClass());
-    if (inDungeon) g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
+    if (inDungeon) g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
     refreshIsoHighlights();
     refreshDungeonHud();
     if (g_isoReady) {
@@ -1384,6 +1444,13 @@ bool castCardAt(uint8_t slotIdx, uint8_t targetCol, uint8_t targetRow) {
     g_vault.addCarriedGold(res.goldEarned);
     setDungeonAp(static_cast<uint8_t>(g_currentAp - card->apCost));
     g_ui.animateCardPlay(slotIdx, true);
+
+    if (g_partyDelveMode && g_netReady && g_net.status().mqttConnected) {
+        const MeshProto::PartyRoomSyncPayload rs = sunkpint::CoopEngine::buildRoomSync(
+            g_room, g_config.data().seatId
+        );
+        g_net.publishPayload(MeshProto::MsgType::PARTY_ROOM_SYNC, 0xFFFFFFFF, g_seqNum++, rs, "frames");
+    }
 
     if (res.kills > 0U) {
         g_tavern.recordBountyProgress(sunkpint::BountyKind::kSlayFoes, res.kills);
@@ -1730,6 +1797,7 @@ void onShellTavernModalAction(uint8_t actionIdx) {
             openBackpackModal();
         }
     } else if (g_activeTavernModal == 11) {
+        if (g_ui.mode() != sunkpint::ShellMode::kTavern) return;
         if (actionIdx > 2U || !g_vault.spendGold(sunkpint::kMischiefCostG)) return;
         const auto kind = static_cast<MeshProto::MischiefKind>(actionIdx);
         MeshProto::MischiefCastPayload mc{};
@@ -1769,6 +1837,17 @@ void onShellTavernModalAction(uint8_t actionIdx) {
             if (g_audioReady) g_audio.playDungeonDitty();
             breachToNextRoom(false);
         }
+    } else if (g_activeTavernModal == 14) {
+        g_partyDelveMode = (actionIdx == 1U);
+        g_ui.closeTavernModal();
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
+        refreshDungeonHud();
+        if (g_isoReady) g_iso.render(g_room);
+        g_ui.setInspectorText(g_partyDelveMode ? "PARTY DELVE" : "SOLO DELVE",
+                              g_partyDelveMode ? "Synced with party delvers over MQTT!"
+                                               : "Delving solo into today's Cellar.");
+        if (g_audioReady) g_audio.playDungeonDitty();
+        servicePendingMischiefHazard();
     }
     refreshDiagnosticsPanel();
 }
@@ -1853,7 +1932,9 @@ void onShellDungeonAction() {
 void onShellModeChanged(sunkpint::ShellMode newMode) {
     ++g_tapCount;
     applyShellModeHooks(newMode);
-    if (g_audioReady) {
+    if (newMode == sunkpint::ShellMode::kDungeon && !g_config.isMaster()) {
+        openDelveModeModal();
+    } else if (g_audioReady) {
         if (newMode == sunkpint::ShellMode::kDungeon) {
             g_audio.playDungeonDitty();
         } else {
@@ -2000,7 +2081,7 @@ void updateHeartbeatAndTelemetry() {
     const bool ok = (wireLen > 0) && MeshProto::validateRawFrame(reinterpret_cast<const uint8_t*>(&frame.header), wireLen, verified);
 
     if (g_coop.pruneStalePeers(millis()) && g_ui.mode() == sunkpint::ShellMode::kDungeon) {
-        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
         if (g_isoReady) g_iso.render(g_room);
     }
 
@@ -2028,7 +2109,8 @@ void updateHeartbeatAndTelemetry() {
         ps.hp        = (g_room.entityCount > 0U) ? g_room.entities[0].hp : ps.maxHp;
         ps.totalGold = g_vault.totalGold();
         ps.flags     = (inDungeon ? sunkpint::kPlayerFlagInDungeon : 0U) |
-                       (g_shame.state().dunceCap ? sunkpint::kPlayerFlagDunceCap : 0U);
+                       (g_shame.state().dunceCap ? sunkpint::kPlayerFlagDunceCap : 0U) |
+                       (g_partyDelveMode ? sunkpint::kPlayerFlagPartyDelve : 0U);
         ps.heroCol   = (g_room.entityCount > 0U) ? g_room.entities[0].col : 0U;
         ps.heroRow   = (g_room.entityCount > 0U) ? g_room.entities[0].row : 1U;
         std::snprintf(ps.heroName, sizeof(ps.heroName), "%.15s", (cls != nullptr) ? cls->name : "Hero");
@@ -2289,6 +2371,27 @@ void handleSerialCommand(char* line) {
     if (startsWithIgnoreCase(line, "SPLASH") && line[6] == '\0')  { showTitleSplash(); return; }
     if (startsWithIgnoreCase(line, "I2CSCAN") && line[7] == '\0') { sunkpint::RtcClock::logI2cBusScan(); return; }
     if (startsWithIgnoreCase(line, "DIAG") && line[4] == '\0')    { g_ui.openDiagnostics(!g_ui.isDiagnosticsOpen()); refreshDiagnosticsPanel(); return; }
+    if (startsWithIgnoreCase(line, "PARTY") && line[5] == '\0')   {
+        g_partyDelveMode = true;
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
+        refreshDungeonHud();
+        if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
+        Serial.println("[COOP] Delve mode set to PARTY (shared room/monster sync enabled).");
+        return;
+    }
+    if (startsWithIgnoreCase(line, "SOLO") && line[4] == '\0')    {
+        g_partyDelveMode = false;
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
+        refreshDungeonHud();
+        if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
+        Serial.println("[COOP] Delve mode set to SOLO.");
+        return;
+    }
+    if (startsWithIgnoreCase(line, "HAZARDS") && line[7] == '\0') {
+        Serial.printf("[MISCHIEF] Pending persistent Cellar hazards: %u\n",
+                      static_cast<unsigned>(g_coop.pendingMischiefCount()));
+        return;
+    }
     if (startsWithIgnoreCase(line, "GEAR") && line[4] == '\0')    {
         printGearToSerial();
         if (g_displayReady) openEquippedModal();
@@ -2437,15 +2540,16 @@ void handleSerialCommand(char* line) {
         ps.roomNum  = g_roomNum;
         ps.hp       = 22;
         ps.maxHp    = 26;
-        ps.flags    = sunkpint::kPlayerFlagInDungeon;
+        ps.flags    = sunkpint::kPlayerFlagInDungeon | sunkpint::kPlayerFlagPartyDelve;
         ps.heroCol  = 1;
         ps.heroRow  = 2;
         std::snprintf(ps.heroName, sizeof(ps.heroName), "CoOp-Buddy");
         g_coop.updatePeer(ps, g_config.data().seatId, millis());
-        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum);
+        g_coop.syncAlliesToRoom(g_room, g_floorNum, g_roomNum, g_partyDelveMode);
         if (g_isoReady && g_ui.mode() == sunkpint::ShellMode::kDungeon) g_iso.render(g_room);
-        Serial.printf("[COOP] Simulated Ally in F%u-R%u\n",
-                      static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum));
+        Serial.printf("[COOP] Simulated Party Ally in F%u-R%u (mode=%s)\n",
+                      static_cast<unsigned>(g_floorNum), static_cast<unsigned>(g_roomNum),
+                      g_partyDelveMode ? "PARTY" : "SOLO");
         return;
     }
     if (startsWithIgnoreCase(line, "MISCHIEF") && (line[8] == '\0' || std::isspace(static_cast<unsigned char>(line[8])))) {
@@ -2633,7 +2737,7 @@ void handleSerialCommand(char* line) {
         }
         return;
     }
-    Serial.println("[CLI] SPLASH | GEAR | TROPHY | BOSSWIN | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
+    Serial.println("[CLI] SPLASH | PARTY | SOLO | HAZARDS | GEAR | TROPHY | BOSSWIN | DAILY [ROLL|TIME HH:MM] | AIKEY | AICAP [1-500|RESET] | AI [GEN|STATUS] | SAY <text> | VOICE [RUMOR|TAUNT|CLEAR|NAME|STATUS] | VOL [0-100] | VOXVOL [0-100] | OTAURL | OTA [CHECK|CONTENT|FIRMWARE] | SIMALLY | MISCHIEF [0-2] | ROLE | WORLD | SIMSEAT | WIFI | MQTT | PORTAL | SAVE | WIPE | LOOT | BANK | BAG | SORT | GOSSIP | KO | PENANCE | BREACH | ROLL | ROOM | AP | FOG | MODE | DIAG | RESEED | TIME");
 }
 
 void pollSerialCli() {

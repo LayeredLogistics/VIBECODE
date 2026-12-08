@@ -23,9 +23,13 @@ CoopEngine::CoopEngine() {
 }
 
 void CoopEngine::reset() {
+    hazardCount_ = 0;
     for (uint8_t i = 0; i < kMaxCoopPeers; ++i) {
         peers_[i]        = CoopPeerState{};
         peers_[i].seatId = static_cast<uint8_t>(i + 1U);
+    }
+    for (uint8_t i = 0; i < kMaxPendingHazards; ++i) {
+        hazards_[i] = MeshProto::MischiefCastPayload{};
     }
 }
 
@@ -48,6 +52,7 @@ bool CoopEngine::updatePeer(const MeshProto::PlayerStatusPayload& ps,
     p.maxHp      = (ps.maxHp > 0U) ? ps.maxHp : 24U;
     p.inDungeon  = (ps.flags & kPlayerFlagInDungeon) != 0U;
     p.dunceCap   = (ps.flags & kPlayerFlagDunceCap) != 0U;
+    p.partyDelve = (ps.flags & kPlayerFlagPartyDelve) != 0U;
     std::snprintf(p.heroName, sizeof(p.heroName), "%.15s",
                   (ps.heroName[0] != '\0') ? ps.heroName : "Ally");
     return true;
@@ -64,8 +69,10 @@ bool CoopEngine::pruneStalePeers(uint32_t nowMs, uint32_t timeoutMs) {
     return changed;
 }
 
-uint8_t CoopEngine::syncAlliesToRoom(IsoRoomState& room, uint8_t floorNum, uint8_t roomNum) const {
-    // Strip previous ally entries while preserving hero (idx 0) and monsters
+uint8_t CoopEngine::syncAlliesToRoom(IsoRoomState& room,
+                                     uint8_t floorNum,
+                                     uint8_t roomNum,
+                                     bool partyMode) const {
     uint8_t writeIdx = 0;
     for (uint8_t i = 0; i < room.entityCount && i < kIsoMaxEntities; ++i) {
         if (room.entities[i].kind == IsoEntityKind::kAlly) continue;
@@ -74,15 +81,16 @@ uint8_t CoopEngine::syncAlliesToRoom(IsoRoomState& room, uint8_t floorNum, uint8
     }
     room.entityCount = writeIdx;
 
+    if (!partyMode) return 0U;
+
     uint8_t added = 0;
     for (uint8_t i = 0; i < kMaxCoopPeers && room.entityCount < kIsoMaxEntities; ++i) {
         const CoopPeerState& p = peers_[i];
-        if (!p.online || !p.inDungeon) continue;
+        if (!p.online || !p.inDungeon || !p.partyDelve) continue;
         if (p.floorNum != floorNum || p.roomNum != roomNum) continue;
 
         uint8_t ac = p.col;
         uint8_t ar = p.row;
-        // Avoid overlapping the local hero or a monster on the exact same tile
         if (IsoRenderer::findEntityAt(room, ac, ar) >= 0) {
             bool placed = false;
             for (uint8_t r = 0; r < kIsoRows && !placed; ++r) {
@@ -114,6 +122,58 @@ uint8_t CoopEngine::syncAlliesToRoom(IsoRoomState& room, uint8_t floorNum, uint8
     return added;
 }
 
+MeshProto::PartyRoomSyncPayload CoopEngine::buildRoomSync(const IsoRoomState& room, uint8_t seatId) {
+    MeshProto::PartyRoomSyncPayload sync{};
+    sync.srcSeatId = seatId;
+    sync.floorNum  = room.floorNum;
+    sync.roomNum   = room.roomNum;
+    sync.monsterCount = 0;
+
+    for (uint8_t i = 1; i < room.entityCount && i < kIsoMaxEntities; ++i) {
+        const IsoEntity& e = room.entities[i];
+        if (e.kind != IsoEntityKind::kMonster && e.kind != IsoEntityKind::kBoss) continue;
+        if (sync.monsterCount >= MeshProto::MAX_SYNC_MONSTERS) break;
+        sync.monsterHp[sync.monsterCount++] = e.alive ? e.hp : 0U;
+    }
+    return sync;
+}
+
+bool CoopEngine::applyRoomSync(IsoRoomState& room, const MeshProto::PartyRoomSyncPayload& sync) {
+    if (sync.floorNum != room.floorNum || sync.roomNum != room.roomNum) return false;
+    bool changed = false;
+    uint8_t mIdx = 0;
+    for (uint8_t i = 1; i < room.entityCount && i < kIsoMaxEntities && mIdx < sync.monsterCount; ++i) {
+        IsoEntity& e = room.entities[i];
+        if (e.kind != IsoEntityKind::kMonster && e.kind != IsoEntityKind::kBoss) continue;
+        const uint16_t remoteHp = sync.monsterHp[mIdx++];
+        if (remoteHp < e.hp) {
+            e.hp    = remoteHp;
+            e.alive = (e.hp > 0U);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool CoopEngine::queuePendingMischief(const MeshProto::MischiefCastPayload& cast) {
+    if (hazardCount_ >= kMaxPendingHazards) return false;
+    hazards_[hazardCount_++] = cast;
+    return true;
+}
+
+bool CoopEngine::popPendingMischief(MeshProto::MischiefCastPayload& outCast) {
+    if (hazardCount_ == 0U) return false;
+    outCast = hazards_[0];
+    for (uint8_t i = 0; i + 1U < hazardCount_; ++i) {
+        hazards_[i] = hazards_[i + 1U];
+    }
+    --hazardCount_;
+    return true;
+}
+
+uint8_t CoopEngine::pendingMischiefCount() const { return hazardCount_; }
+void CoopEngine::clearPendingMischief()          { hazardCount_ = 0; }
+
 MischiefOutcome CoopEngine::applyMischief(IsoRoomState& room,
                                           const MeshProto::MischiefCastPayload& cast,
                                           uint32_t seed) {
@@ -130,7 +190,6 @@ MischiefOutcome CoopEngine::applyMischief(IsoRoomState& room,
     std::snprintf(out.title, sizeof(out.title), "%s", mischiefName(kind));
 
     if (kind == MeshProto::MischiefKind::SUDDENLY_BEES) {
-        // 4 DMG panic to hero and any nearby monsters within 2 tiles
         constexpr uint16_t kBeeDmg = 4U;
         out.heroHpDelta   = -static_cast<int8_t>(kBeeDmg);
         out.popupColorHex = UiColors::kCrimson;
@@ -160,7 +219,6 @@ MischiefOutcome CoopEngine::applyMischief(IsoRoomState& room,
     }
 
     if (kind == MeshProto::MischiefKind::BUTTERED_FLOOR) {
-        // Turn hero's tile + adjacent floor tiles into slick wet floor and deal 2 slip DMG
         constexpr uint16_t kSlipDmg = 2U;
         out.heroHpDelta   = -static_cast<int8_t>(kSlipDmg);
         out.popupColorHex = UiColors::kArcane;
@@ -186,7 +244,6 @@ MischiefOutcome CoopEngine::applyMischief(IsoRoomState& room,
         return out;
     }
 
-    // MYSTERY_MEAT: 50/50 roulette (+5 HP heal or -3 HP food poisoning)
     const bool tasty = ((seed & 1UL) == 0UL);
     if (tasty) {
         const uint16_t missing = (hero.maxHp > hero.hp) ? static_cast<uint16_t>(hero.maxHp - hero.hp) : 0U;
@@ -229,6 +286,14 @@ uint8_t CoopEngine::delvingPeerCount() const {
     uint8_t n = 0;
     for (uint8_t i = 0; i < kMaxCoopPeers; ++i) {
         if (peers_[i].online && peers_[i].inDungeon) ++n;
+    }
+    return n;
+}
+
+uint8_t CoopEngine::partyDelvingPeerCount() const {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < kMaxCoopPeers; ++i) {
+        if (peers_[i].online && peers_[i].inDungeon && peers_[i].partyDelve) ++n;
     }
     return n;
 }
