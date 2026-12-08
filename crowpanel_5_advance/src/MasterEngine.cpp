@@ -63,7 +63,7 @@ void MasterEngine::reset() {
         seats_[i]        = MasterSeatState{};
         seats_[i].seatId = static_cast<uint8_t>(i + 1U);
     }
-    addChronicle("Master War-Room online. Awaiting dungeoneers...");
+    addChronicle("W1 War-Room ready.");
 }
 
 bool MasterEngine::loadWorldState(StorageManager& storage) {
@@ -109,7 +109,7 @@ bool MasterEngine::loadWorldState(StorageManager& storage) {
         if (seatId < 1U || seatId > kMaxPlayerSeats) continue;
         MasterSeatState& st = seats_[seatId - 1U];
         st.active     = true;
-        st.online     = false;  // Wait for live MQTT heartbeat/status
+        st.online     = false;
         st.seatId     = seatId;
         st.nodeId     = o["id"] | 0UL;
         st.floorNum   = o["flr"] | 0;
@@ -123,13 +123,9 @@ bool MasterEngine::loadWorldState(StorageManager& storage) {
         std::snprintf(st.heroName, sizeof(st.heroName), "%s", o["n"] | "Hero");
     }
 
-    addChronicle("Loaded world_state (Seed 0x%08lX, %u Flrs).",
+    addChronicle("Seed 0x%08lX (%uF)",
                  static_cast<unsigned long>(daily_.dailyWorldSeed),
                  static_cast<unsigned>(daily_.totalFloors));
-    Serial.printf("[MASTER] Loaded /saves/world_state.json (tick=%lu, day=%lu, seed=0x%08lX)\n",
-                  static_cast<unsigned long>(worldTick_),
-                  static_cast<unsigned long>(daily_.dayStamp),
-                  static_cast<unsigned long>(daily_.dailyWorldSeed));
     return true;
 }
 
@@ -177,29 +173,17 @@ bool MasterEngine::saveWorldState(StorageManager& storage) const {
         ok = storage.writeTextFileAtomic(kWorldStatePath, buf, written);
     }
     std::free(buf);
-    if (ok) {
-        Serial.printf("[MASTER] Saved world_state.json (%u bytes, seed=0x%08lX)\n",
-                      static_cast<unsigned>(written),
-                      static_cast<unsigned long>(daily_.dailyWorldSeed));
-    }
     return ok;
 }
 
 bool MasterEngine::handleIncomingFrame(const MeshProto::Frame& frame, uint32_t nowMs) {
     const auto msgType = static_cast<MeshProto::MsgType>(frame.header.msgType);
-    if (msgType != MeshProto::MsgType::PLAYER_STATUS) {
-        return false;
-    }
-    if (frame.header.payloadLen < sizeof(MeshProto::PlayerStatusPayload)) {
-        return false;
-    }
+    if (msgType != MeshProto::MsgType::PLAYER_STATUS) return false;
+    if (frame.header.payloadLen < sizeof(MeshProto::PlayerStatusPayload)) return false;
 
     MeshProto::PlayerStatusPayload ps{};
     std::memcpy(&ps, frame.payload, sizeof(MeshProto::PlayerStatusPayload));
-
-    if (ps.seatId < 1U || ps.seatId > kMaxPlayerSeats) {
-        return false;
-    }
+    if (ps.seatId < 1U || ps.seatId > kMaxPlayerSeats) return false;
 
     MasterSeatState& st   = seats_[ps.seatId - 1U];
     const bool wasOnline  = st.online;
@@ -223,13 +207,13 @@ bool MasterEngine::handleIncomingFrame(const MeshProto::Frame& frame, uint32_t n
                   (ps.heroName[0] != '\0') ? ps.heroName : "Hero");
 
     if (!wasOnline) {
-        addChronicle("S%u %s joined the tavern!", static_cast<unsigned>(st.seatId), st.heroName);
+        addChronicle("S%u %s online", static_cast<unsigned>(st.seatId), st.heroName);
     } else if (!wasDungeon && st.inDungeon) {
-        addChronicle("S%u %s delved into F%u-R%u!",
+        addChronicle("S%u %s @ F%u-R%u",
                      static_cast<unsigned>(st.seatId), st.heroName,
                      static_cast<unsigned>(st.floorNum), static_cast<unsigned>(st.roomNum));
     } else if (st.strikes > oldStrk) {
-        addChronicle("S%u %s suffered Walk of Shame (S%u)!",
+        addChronicle("S%u %s strike %u",
                      static_cast<unsigned>(st.seatId), st.heroName,
                      static_cast<unsigned>(st.strikes));
     }
@@ -243,7 +227,7 @@ bool MasterEngine::pruneStaleSeats(uint32_t nowMs, uint32_t timeoutMs) {
         if (st.online && (nowMs - st.lastSeenMs >= timeoutMs)) {
             st.online = false;
             changed   = true;
-            addChronicle("S%u %s went offline.", static_cast<unsigned>(st.seatId), st.heroName);
+            addChronicle("S%u %s offline", static_cast<unsigned>(st.seatId), st.heroName);
         }
     }
     return changed;
@@ -251,11 +235,9 @@ bool MasterEngine::pruneStaleSeats(uint32_t nowMs, uint32_t timeoutMs) {
 
 bool MasterEngine::checkDailyRollover(uint32_t dayStamp, uint8_t hour, uint8_t minute, uint32_t entropy) {
     if (dayStamp == 0U) return false;
-
     const bool neverRolled = (daily_.dayStamp == 0U);
     const bool pastTime    = (hour > daily_.rolloverHour) ||
                              (hour == daily_.rolloverHour && minute >= daily_.rolloverMinute);
-
     if (neverRolled || (dayStamp > daily_.dayStamp && pastTime)) {
         forceDailyRollover(dayStamp, entropy);
         return true;
@@ -267,19 +249,9 @@ void MasterEngine::forceDailyRollover(uint32_t dayStamp, uint32_t entropy) {
     daily_.dayStamp       = (dayStamp != 0U) ? dayStamp : (daily_.dayStamp + 1UL);
     daily_.dailyWorldSeed = mixSeed(daily_.dayStamp ^ entropy ^ (daily_.dailyWorldSeed * 2654435761UL));
     deriveDailyRules(daily_.dailyWorldSeed);
-
-    addChronicle("Daily Rollover! Seed 0x%08lX (%u Flrs, Tav/%u)",
+    addChronicle("Rollover 0x%08lX (%uF)",
                  static_cast<unsigned long>(daily_.dailyWorldSeed),
-                 static_cast<unsigned>(daily_.totalFloors),
-                 static_cast<unsigned>(daily_.tavernInterval));
-    Serial.printf("[MASTER] Daily Rollover: day=%lu seed=0x%08lX floors=%u rooms=%u tavEvery=%u @ %02u:%02u\n",
-                  static_cast<unsigned long>(daily_.dayStamp),
-                  static_cast<unsigned long>(daily_.dailyWorldSeed),
-                  static_cast<unsigned>(daily_.totalFloors),
-                  static_cast<unsigned>(daily_.roomsPerFloor),
-                  static_cast<unsigned>(daily_.tavernInterval),
-                  static_cast<unsigned>(daily_.rolloverHour),
-                  static_cast<unsigned>(daily_.rolloverMinute));
+                 static_cast<unsigned>(daily_.totalFloors));
 }
 
 void MasterEngine::setRolloverTime(uint8_t hour, uint8_t minute) {
@@ -289,9 +261,9 @@ void MasterEngine::setRolloverTime(uint8_t hour, uint8_t minute) {
 
 void MasterEngine::deriveDailyRules(uint32_t seed) {
     const uint32_t m      = mixSeed(seed ^ 0xA55A1234UL);
-    daily_.totalFloors    = static_cast<uint8_t>(3U + (m % 4U));         // 3..6 floors (min 3)
-    daily_.roomsPerFloor  = 5U;                                          // 4 standard + 1 Boss Room
-    daily_.tavernInterval = static_cast<uint8_t>(1U + ((m >> 8) % 5U));  // Break Tavern every 1..5 floors
+    daily_.totalFloors    = static_cast<uint8_t>(3U + (m % 4U));
+    daily_.roomsPerFloor  = 5U;
+    daily_.tavernInterval = static_cast<uint8_t>(1U + ((m >> 8) % 5U));
 }
 
 MeshProto::WorldStatePayload MasterEngine::buildWorldStatePayload() {
@@ -306,13 +278,8 @@ MeshProto::WorldStatePayload MasterEngine::buildWorldStatePayload() {
     return ws;
 }
 
-MeshProto::DailySeedPayload MasterEngine::buildDailySeedPayload() const {
-    return daily_;
-}
-
-const MeshProto::DailySeedPayload& MasterEngine::dailySeed() const {
-    return daily_;
-}
+MeshProto::DailySeedPayload MasterEngine::buildDailySeedPayload() const { return daily_; }
+const MeshProto::DailySeedPayload& MasterEngine::dailySeed() const { return daily_; }
 
 void MasterEngine::addChronicle(const char* fmt, ...) {
     if (fmt == nullptr) return;
@@ -320,28 +287,21 @@ void MasterEngine::addChronicle(const char* fmt, ...) {
     va_start(args, fmt);
     std::vsnprintf(chronicle_[chronicleHead_], kChronicleLineLen, fmt, args);
     va_end(args);
-
     chronicleHead_ = static_cast<uint8_t>((chronicleHead_ + 1U) % kChronicleMaxEntries);
-    if (chronicleCount_ < kChronicleMaxEntries) {
-        ++chronicleCount_;
-    }
+    if (chronicleCount_ < kChronicleMaxEntries) ++chronicleCount_;
 }
 
 uint32_t MasterEngine::worldTick() const { return worldTick_; }
 
 uint8_t MasterEngine::onlineCount() const {
     uint8_t n = 0;
-    for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) {
-        if (seats_[i].online) ++n;
-    }
+    for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) if (seats_[i].online) ++n;
     return n;
 }
 
 uint32_t MasterEngine::totalPartyGold() const {
     uint32_t sum = 0;
-    for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) {
-        if (seats_[i].active) sum += seats_[i].totalGold;
-    }
+    for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) if (seats_[i].active) sum += seats_[i].totalGold;
     return sum;
 }
 
@@ -353,61 +313,50 @@ void MasterEngine::formatSpireOverview(char* buf, size_t bufSize) const {
     if (buf == nullptr || bufSize == 0U) return;
     size_t pos = 0;
     int w = std::snprintf(buf, bufSize,
-                          "SPIRE  |  ONLINE: %u/8  |  GOLD: %luG\n"
-                          "DAILY: 0x%08lX | %u FLRS | TAV/%u | ROLL %02u:%02u\n",
+                          "SEATS %u/8  |  SEED 0x%08lX  |  %u FLRS\n",
                           static_cast<unsigned>(onlineCount()),
-                          static_cast<unsigned long>(totalPartyGold()),
                           static_cast<unsigned long>(daily_.dailyWorldSeed),
-                          static_cast<unsigned>(daily_.totalFloors),
-                          static_cast<unsigned>(daily_.tavernInterval),
-                          static_cast<unsigned>(daily_.rolloverHour),
-                          static_cast<unsigned>(daily_.rolloverMinute));
+                          static_cast<unsigned>(daily_.totalFloors));
     if (w > 0 && static_cast<size_t>(w) < bufSize) pos = static_cast<size_t>(w);
 
     uint8_t shown = 0;
     for (uint8_t i = 0; i < kMaxPlayerSeats; ++i) {
         const MasterSeatState& st = seats_[i];
         if (!st.active) continue;
-        char loc[12];
         if (st.inDungeon) {
-            std::snprintf(loc, sizeof(loc), "F%u-R%u",
-                          static_cast<unsigned>(st.floorNum), static_cast<unsigned>(st.roomNum));
+            w = std::snprintf(buf + pos, bufSize - pos,
+                              "S%u %s: F%u/%u R%u%s\n",
+                              static_cast<unsigned>(st.seatId), st.heroName,
+                              static_cast<unsigned>(st.floorNum),
+                              static_cast<unsigned>(daily_.totalFloors),
+                              static_cast<unsigned>(st.roomNum),
+                              st.online ? "" : " [OFF]");
         } else {
-            std::snprintf(loc, sizeof(loc), "TAVERN");
+            w = std::snprintf(buf + pos, bufSize - pos,
+                              "S%u %s: TAVERN%s\n",
+                              static_cast<unsigned>(st.seatId), st.heroName,
+                              st.online ? "" : " [OFF]");
         }
-        w = std::snprintf(buf + pos, bufSize - pos,
-                          "S%u %-11.11s [%s] HP %u/%u %luG%s%s\n",
-                          static_cast<unsigned>(st.seatId), st.heroName, loc,
-                          static_cast<unsigned>(st.hp), static_cast<unsigned>(st.maxHp),
-                          static_cast<unsigned long>(st.totalGold),
-                          st.dunceCap ? " [DUNCE]" : "",
-                          st.online ? "" : " (OFF)");
         if (w <= 0 || static_cast<size_t>(w) >= (bufSize - pos)) break;
         pos += static_cast<size_t>(w);
         ++shown;
     }
 
     if (shown == 0U) {
-        std::snprintf(buf + pos, bufSize - pos,
-                      "\nNo Player seats connected yet.\n"
-                      "Connect Player handhelds to the same MQTT broker\n"
-                      "or type 'SIMSEAT 1' in Serial CLI to test!");
+        std::snprintf(buf + pos, bufSize - pos, "No active seats.");
     }
 }
 
 void MasterEngine::formatChronicleBody(char* buf, size_t bufSize) const {
     if (buf == nullptr || bufSize == 0U) return;
-    buf[0] = '\0';
-    size_t pos = 0;
-    for (uint8_t i = 0; i < chronicleCount_; ++i) {
-        const uint8_t idx = static_cast<uint8_t>(
-            (chronicleHead_ + kChronicleMaxEntries - 1U - i) % kChronicleMaxEntries
-        );
-        const int w = std::snprintf(buf + pos, bufSize - pos, "%s- %s",
-                                    (i == 0U) ? "" : "\n", chronicle_[idx]);
-        if (w <= 0 || static_cast<size_t>(w) >= (bufSize - pos)) break;
-        pos += static_cast<size_t>(w);
+    if (chronicleCount_ == 0U) {
+        std::snprintf(buf, bufSize, "- Idle");
+        return;
     }
+    const uint8_t latestIdx = static_cast<uint8_t>(
+        (chronicleHead_ + kChronicleMaxEntries - 1U) % kChronicleMaxEntries
+    );
+    std::snprintf(buf, bufSize, "- %s", chronicle_[latestIdx]);
 }
 
 }  // namespace sunkpint
