@@ -33,7 +33,6 @@ uint32_t nextRng(uint32_t& s) {
     return s;
 }
 
-// 48 Prefixes x 48 Bases x 36 Suffixes = 82,944+ procedural combinations
 constexpr const char kDefaultLootJson[] = R"JSON({
   "prefixes": [
     {"t":"Battered","d":1,"h":0,"b":0,"r":0,"l":0},{"t":"Stout-Soaked","d":0,"h":2,"b":1,"r":0,"l":0},
@@ -68,8 +67,9 @@ constexpr const char kDefaultLootJson[] = R"JSON({
     {"n":"Parrying Corkscrew","s":1,"c":1,"d":1,"h":0,"b":1,"r":1,"l":0,"v":18},{"n":"Serving Tray","s":1,"c":2,"d":0,"h":0,"b":3,"r":0,"l":0,"v":15},
     {"n":"Foam Finger","s":1,"c":4,"d":1,"h":1,"b":1,"r":1,"l":0,"v":20},{"n":"Barrel-Plate","s":2,"c":2,"d":0,"h":4,"b":2,"r":0,"l":0,"v":24},
     {"n":"Stained Apron","s":2,"c":2,"d":0,"h":3,"b":1,"r":0,"l":0,"v":15},{"n":"Chainmail Vest","s":2,"c":2,"d":0,"h":3,"b":2,"r":0,"l":0,"v":22},
-    {"n":"Bouncer's Parka","s":2,"c":2,"d":0,"h":5,"b":1,"r":0,"l":0,"v":26},{"n":"Copper Colander","s":3,"c":2,"d":0,"h":2,"b":1,"r":0,"l":0,"v":14},
-    {"n":"Tin Foil Crown","s":3,"c":2,"d":0,"h":1,"b":0,"r":2,"l":0,"v":18},{"n":"Beer-Can Helmet","s":3,"c":2,"d":0,"h":3,"b":1,"r":1,"l":0,"v":22},
+    {"n":"Bouncer's Parka","s":2,"c":2,"d":0,"h":5,"b":1,"r":0,"l":0,"v":26},
+    {"n":"Copper Colander","s":3,"c":2,"d":0,"h":2,"b":1,"r":0,"l":0,"v":14},{"n":"Tin Foil Crown","s":3,"c":2,"d":0,"h":1,"b":0,"r":2,"l":0,"v":18},
+    {"n":"Beer-Can Helmet","s":3,"c":2,"d":0,"h":3,"b":1,"r":1,"l":0,"v":22},
     {"n":"Velvet Pimp Hat","s":3,"c":2,"d":1,"h":1,"b":0,"r":2,"l":0,"v":24},{"n":"Steel-Toed Crocs","s":4,"c":2,"d":0,"h":2,"b":1,"r":1,"l":0,"v":18},
     {"n":"Tactical Flip-Flops","s":4,"c":2,"d":1,"h":1,"b":0,"r":1,"l":0,"v":16},{"n":"Keg-Stomper Boots","s":4,"c":2,"d":1,"h":2,"b":2,"r":0,"l":0,"v":22},
     {"n":"Bowling Shoes","s":4,"c":2,"d":0,"h":1,"b":1,"r":2,"l":0,"v":19},{"n":"Pull-Tab Ring","s":5,"c":3,"d":1,"h":0,"b":0,"r":1,"l":0,"v":18},
@@ -84,8 +84,10 @@ constexpr const char kDefaultLootJson[] = R"JSON({
     {"n":"Padded Trenchcoat","s":2,"c":2,"d":0,"h":4,"b":1,"r":1,"l":0,"v":24},{"n":"Bucket Visor","s":3,"c":2,"d":0,"h":2,"b":2,"r":0,"l":0,"v":17},
     {"n":"Barkeep's Flatcap","s":3,"c":2,"d":0,"h":1,"b":1,"r":2,"l":0,"v":19},{"n":"Spiked Galoshes","s":4,"c":2,"d":1,"h":2,"b":1,"r":0,"l":0,"v":20},
     {"n":"Non-Slip Clogs","s":4,"c":2,"d":0,"h":2,"b":2,"r":1,"l":0,"v":21},{"n":"Bottlecap Signet","s":5,"c":3,"d":1,"h":1,"b":1,"r":1,"l":0,"v":21},
-    {"n":"Coin-Clip Band","s":6,"c":3,"d":1,"h":0,"b":1,"r":2,"l":0,"v":23},{"n":"Joker Tarot Relic","s":7,"c":4,"d":2,"h":1,"b":0,"r":2,"l":0,"v":29},
-    {"n":"Bouncer's Whistle","s":7,"c":4,"d":1,"h":1,"b":2,"r":1,"l":0,"v":25},{"n":"Cursed Bar-Key","s":7,"c":4,"d":3,"h":-1,"b":0,"r":2,"l":1,"v":27}
+    {"n":"Coin-Clip Band","s":6,"c":3,"d":1,"h":0,"b":1,"r":2,"l":0,"v":23},
+    {"n":"Joker Tarot Relic","s":7,"c":4,"d":2,"h":1,"b":0,"r":2,"l":0,"v":29},
+    {"n":"Bouncer's Whistle","s":7,"c":4,"d":1,"h":1,"b":2,"r":1,"l":0,"v":25},
+    {"n":"Cursed Bar-Key","s":7,"c":4,"d":3,"h":-1,"b":0,"r":2,"l":1,"v":27}
   ],
   "suffixes": [
     {"t":"of the Sunken Pint","d":1,"h":1,"b":0,"r":0,"l":0},{"t":"of Bad Decisions","d":2,"h":0,"b":-1,"r":1,"l":0},
@@ -309,7 +311,6 @@ GearItem GearVault::rollLoot(uint8_t floorNum, bool isBossDrop, uint32_t seed, b
     item.bonusDmg = base.dmg; item.bonusHp = base.hp; item.bonusBlock = base.blk;
     item.bonusD20 = base.d20; item.bonusTorch = base.torch;
 
-    // 25% chance on Rare+ (or Cursed Relic) to roll a Gear Set tag
     if (item.rarity >= RarityTier::kRare && (nextRng(rng) % 100U) < 35U) {
         item.setId = static_cast<GearSetId>(1U + (nextRng(rng) % 4U));
         if (item.setId == GearSetId::kCursed) { item.rarity = RarityTier::kCursed; item.bonusDmg += 2; item.bonusHp -= 1; }
@@ -489,7 +490,6 @@ GearStatTotals GearVault::equippedTotals() const {
         t.bonusD20   += equipped_[i].bonusD20;
         t.bonusTorch += equipped_[i].bonusTorch;
     }
-    // 2-Piece & 3-Piece Gear Set Bonuses
     const uint8_t cRat  = countEquippedSet(GearSetId::kCellarRat);
     const uint8_t cTax  = countEquippedSet(GearSetId::kTaxmans);
     const uint8_t cBrew = countEquippedSet(GearSetId::kBrewmaster);
@@ -499,6 +499,29 @@ GearStatTotals GearVault::equippedTotals() const {
     if (cBrew >= 2U) { t.bonusHp += 4; t.bonusBlock += 2; ++t.activeSets;  if (cBrew >= 3U) t.bonusDmg += 2; }
     if (cCurs >= 2U) { t.bonusDmg += 3; t.bonusHp -= 2; ++t.activeSets;    if (cCurs >= 3U) t.bonusDmg += 3; }
     return t;
+}
+
+void GearVault::formatPaperDollSummary(char* buf, size_t bufSize, EquipSlot highlightSlot) const {
+    if (buf == nullptr || bufSize == 0U) return;
+    const uint8_t hi = static_cast<uint8_t>(highlightSlot) % kEquipSlotCount;
+    const GearStatTotals tot = equippedTotals();
+    std::snprintf(buf, bufSize,
+                  "   [HEAD: %s]\n"
+                  "[WPN: %s]  (O)  [OFF: %s]\n"
+                  "  [ARMOR: %s]\n"
+                  "[R1: %s] [NECK: %s] [R2: %s]\n"
+                  "   [FEET: %s]\n"
+                  "Totals: DMG %+d | HP %+d | BLK %+d | Sets %u",
+                  equipped_[3].valid ? equipped_[3].name : (hi == 3U ? ">Empty<" : "Empty"),
+                  equipped_[0].valid ? equipped_[0].name : (hi == 0U ? ">Empty<" : "Empty"),
+                  equipped_[1].valid ? equipped_[1].name : (hi == 1U ? ">Empty<" : "Empty"),
+                  equipped_[2].valid ? equipped_[2].name : (hi == 2U ? ">Empty<" : "Empty"),
+                  equipped_[5].valid ? equipped_[5].name : (hi == 5U ? ">Empty<" : "Empty"),
+                  equipped_[7].valid ? equipped_[7].name : (hi == 7U ? ">Empty<" : "Empty"),
+                  equipped_[6].valid ? equipped_[6].name : (hi == 6U ? ">Empty<" : "Empty"),
+                  equipped_[4].valid ? equipped_[4].name : (hi == 4U ? ">Empty<" : "Empty"),
+                  static_cast<int>(tot.bonusDmg), static_cast<int>(tot.bonusHp),
+                  static_cast<int>(tot.bonusBlock), static_cast<unsigned>(tot.activeSets));
 }
 
 const char* GearVault::slotName(EquipSlot slot) {

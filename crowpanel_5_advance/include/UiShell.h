@@ -112,6 +112,7 @@ public:
 
     void animateCardPlay(uint8_t slotIdx, bool autoRedraw = true);
     void animateCardDiscard(uint8_t slotIdx, bool autoRedraw = true);
+    void stepDockSelection(int8_t delta);
 
     void updateTopBar(const TopBarState& state);
     void updateClockText(const char* clockText, bool warning);
@@ -170,6 +171,7 @@ private:
     void handleDockTap(uint8_t slotIdx);
 
     static void onDockCardTapped(uint8_t slotIdx, void* userData);
+    static void onDockGestureEvent(lv_event_t* e);
     static void onModeBtnEvent(lv_event_t* e);
     static void onDungeonActionEvent(lv_event_t* e);
     static void onCycleClassEvent(lv_event_t* e);

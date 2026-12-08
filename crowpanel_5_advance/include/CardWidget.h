@@ -15,6 +15,7 @@ struct CardVisualSpec {
     const char* subtitle    = "";
     const char* tagText     = "";
     const char* badgeText   = "";
+    const char* statText    = "";
     RarityTier  rarity      = RarityTier::kCommon;
     uint32_t    accentHex   = UiColors::kBorderBrass;
     bool        affordable  = true;
@@ -45,7 +46,6 @@ public:
     void setAffordable(bool affordable);
     bool isAffordable() const;
 
-    // Smooth LVGL animations (autoRedraw brings the card back in after play/discard)
     void playCastAnimation(bool autoRedraw = true);
     void playDiscardAnimation(bool autoRedraw = true);
     void playDrawAnimation();
@@ -72,8 +72,10 @@ private:
 
     lv_obj_t*       root_;
     lv_obj_t*       accentBar_;
+    lv_obj_t*       liveryStripe_;
     lv_obj_t*       lblTitle_;
     lv_obj_t*       lblSub_;
+    lv_obj_t*       lblStats_;
     lv_obj_t*       lblTag_;
     lv_obj_t*       badgePill_;
     lv_obj_t*       lblBadge_;

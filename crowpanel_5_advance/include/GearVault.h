@@ -64,7 +64,7 @@ struct GearItem {
     ItemCategory category     = ItemCategory::kWeapon;
     RarityTier   rarity       = RarityTier::kCommon;
     GearSetId    setId        = GearSetId::kNone;
-    uint8_t      reforgeLevel = 0;  // 0..3 via Salvage & Reforge Bench
+    uint8_t      reforgeLevel = 0;
     int8_t       bonusDmg     = 0;
     int8_t       bonusHp      = 0;
     int8_t       bonusBlock   = 0;
@@ -136,7 +136,6 @@ public:
                       const GearItem* footlocker,
                       uint8_t footlockerCount);
 
-    // --- Gold Vault (Carried vs Banked) ---
     uint32_t carriedGold() const;
     uint32_t vaultedGold() const;
     uint32_t totalGold() const;
@@ -147,7 +146,6 @@ public:
     uint32_t bankAllGold();
     uint32_t withdrawAllGold();
 
-    // --- Scrap, Storage Upgrades & Quick-Belt (Goal 8.2) ---
     uint16_t scrap() const;
     void     setScrap(uint16_t amount);
     uint8_t  satchelCapacity() const;
@@ -163,10 +161,8 @@ public:
     bool          addQuickItem(QuickItemKind kind);
     QuickItemKind consumeQuickItem(uint8_t slot);
 
-    // --- Procedural Loot Generation (48x48x36 = 82,944+ combos) ---
     GearItem rollLoot(uint8_t floorNum, bool isBossDrop, uint32_t seed, bool lastCallBonus = false) const;
 
-    // --- Backpack, Footlocker & Salvage/Reforge ---
     uint8_t         backpackCount() const;
     uint8_t         footlockerCount() const;
     const GearItem* backpackAt(uint8_t idx) const;
@@ -191,6 +187,7 @@ public:
 
     GearStatTotals equippedTotals() const;
     uint8_t        countEquippedSet(GearSetId setId) const;
+    void           formatPaperDollSummary(char* buf, size_t bufSize, EquipSlot highlightSlot) const;
 
     static const char* slotName(EquipSlot slot);
     static const char* categoryName(ItemCategory cat);
@@ -208,8 +205,8 @@ private:
     uint32_t      carriedGold_     = 50;
     uint32_t      vaultedGold_     = 0;
     uint16_t      scrap_           = 0;
-    uint8_t       satchelTier_     = 0;  // 0=12, 1=18, 2=24
-    uint8_t       trunkTier_       = 0;  // 0=16, 1=24, 2=32
+    uint8_t       satchelTier_     = 0;
+    uint8_t       trunkTier_       = 0;
     QuickItemKind quickBelt_[kQuickBeltSlots]{};
 
     GearItem equipped_[kEquipSlotCount]{};

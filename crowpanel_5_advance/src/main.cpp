@@ -563,7 +563,6 @@ bool saveHeroNow() {
     snap->barTabDebt = g_tavern.barTabDebt(); snap->activeFlight = g_tavern.activeFlight();
     snap->activeBarBet = g_tavern.activeBarBet(); snap->wheelSpinDay = g_tavern.wheelSpinDay();
 
-    // Goal 8.5 persistence
     snap->deadClassMask  = g_shame.deadClassMask();
     snap->renovationMask = g_tavern.renovationMask();
     snap->stats          = g_tavern.stats();
@@ -725,6 +724,9 @@ void buildProceduralRoom(bool resetDelve, uint16_t overrideHp = 0U) {
     const uint32_t roomSeed = sunkpint::ExplorationEngine::computeRoomSeed(g_dailySeed.dailyWorldSeed, g_floorNum, g_roomNum);
     sunkpint::ExplorationEngine::generateRoom(g_room, g_floorNum, g_roomNum, g_torchRadius,
                                               cls ? cls->name : "Keg-Knight", curHp, maxHp, g_gameData, roomSeed);
+    if (g_room.entityCount > 0U) {
+        g_room.entities[0].heroStyle = sunkpint::IsoRenderer::spriteStyleFromClassId(cls ? cls->id : nullptr);
+    }
     g_room.catAdopted = g_floorCatAdopted;
 
     if (isLastCallNow()) {
@@ -854,22 +856,19 @@ void openEquippedModal() {
     g_activeTavernModal = 13;
     const auto slot = static_cast<sunkpint::EquipSlot>(g_equipCursor % sunkpint::kEquipSlotCount);
     const sunkpint::GearItem* cur = g_vault.equippedAt(slot);
-    const sunkpint::GearStatTotals t = g_vault.equippedTotals();
-    char stats[96];
+    char doll[220], stats[96], body[520];
+    g_vault.formatPaperDollSummary(doll, sizeof(doll), slot);
     if (cur != nullptr) sunkpint::GearVault::formatItemStats(*cur, stats, sizeof(stats));
     else std::snprintf(stats, sizeof(stats), "(Empty Slot)");
-    char body[420];
     std::snprintf(body, sizeof(body),
-                  "LIVE: HP %u | DMG +%u | BLK +%d | d20 %+d | SETS: %u | SCRAP: %u\nSLOT [%u/8 %s]: %s\n%s",
-                  static_cast<unsigned>(maxHpForActiveClass()), static_cast<unsigned>(permanentBonusDmg()),
-                  static_cast<int>(t.bonusBlock > 0 ? t.bonusBlock : 0), static_cast<int>(d20BonusForActiveClass()),
-                  static_cast<unsigned>(t.activeSets), static_cast<unsigned>(g_vault.scrap()),
+                  "%s\nSCRAP: %u | SLOT [%u/8 %s]: %s\n%s",
+                  doll, static_cast<unsigned>(g_vault.scrap()),
                   static_cast<unsigned>(g_equipCursor + 1U), sunkpint::GearVault::slotName(slot),
                   cur ? cur->name : "(Empty)", stats);
     const bool canReforge = (cur != nullptr && cur->reforgeLevel < 3U && g_vault.scrap() >= static_cast<uint16_t>((cur->reforgeLevel + 1U) * 3U));
     const char* labels[3] = {"REFORGE", "NEXT SLOT", "BACKPACK >"};
     const bool enabled[3] = {canReforge, true, true};
-    g_ui.openTavernModal("EQUIPPED & REFORGE", body, sunkpint::UiColors::kEmerald, labels, enabled, 3U);
+    g_ui.openTavernModal("PAPER-DOLL & FORGE", body, sunkpint::UiColors::kEmerald, labels, enabled, 3U);
 }
 
 void openBackpackModal() {
@@ -1664,7 +1663,7 @@ void handleSerialCommand(char* line) {
         refreshDiagnosticsPanel();
         return;
     }
-    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(*line)))) {
+    if (startsWithIgnoreCase(line, "WIFI") && (line[4] == '\0' || std::isspace(static_cast<unsigned char>(line[4])))) {
         const char* arg = skipSpaces(line + 4);
         if (*arg == '\0') { g_net.logStatus(); return; }
         const char* sp = std::strchr(arg, ' ');

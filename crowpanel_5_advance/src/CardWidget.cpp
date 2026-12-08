@@ -6,7 +6,7 @@ namespace sunkpint {
 
 namespace {
 
-constexpr lv_coord_t kInnerW         = UiLayout::kCardW - 16;  // 2px border + 6px pad each side
+constexpr lv_coord_t kInnerW         = UiLayout::kCardW - 16;
 constexpr int32_t    kLiftOffsetY    = -10;
 constexpr int32_t    kCastOffsetY    = -68;
 constexpr int32_t    kDiscardOffsetY = 52;
@@ -22,8 +22,10 @@ constexpr uint32_t   kDrawAnimMs     = 210;
 CardWidget::CardWidget()
     : root_(nullptr),
       accentBar_(nullptr),
+      liveryStripe_(nullptr),
       lblTitle_(nullptr),
       lblSub_(nullptr),
+      lblStats_(nullptr),
       lblTag_(nullptr),
       badgePill_(nullptr),
       lblBadge_(nullptr),
@@ -45,9 +47,7 @@ bool CardWidget::create(lv_obj_t* parent,
                         lv_coord_t y,
                         CardTapCallback onTap,
                         void* userData) {
-    if (parent == nullptr) {
-        return false;
-    }
+    if (parent == nullptr) return false;
 
     slotIndex_ = slotIndex;
     onTap_     = onTap;
@@ -72,19 +72,34 @@ bool CardWidget::create(lv_obj_t* parent,
     lv_obj_set_style_radius(accentBar_, 2, LV_PART_MAIN);
     lv_obj_clear_flag(accentBar_, LV_OBJ_FLAG_CLICKABLE);
 
+    liveryStripe_ = lv_obj_create(root_);
+    lv_obj_remove_style_all(liveryStripe_);
+    lv_obj_set_pos(liveryStripe_, 0, 7);
+    lv_obj_set_size(liveryStripe_, 3, 52);
+    lv_obj_set_style_bg_opa(liveryStripe_, LV_OPA_80, LV_PART_MAIN);
+    lv_obj_set_style_radius(liveryStripe_, 1, LV_PART_MAIN);
+    lv_obj_clear_flag(liveryStripe_, LV_OBJ_FLAG_CLICKABLE);
+
     lblTitle_ = lv_label_create(root_);
     lv_obj_set_style_text_font(lblTitle_, UiTheme::fontSmall(), LV_PART_MAIN);
     lv_obj_set_style_text_color(lblTitle_, lv_color_hex(UiColors::kTextParchment), LV_PART_MAIN);
-    lv_obj_set_pos(lblTitle_, 0, 8);
-    lv_obj_set_width(lblTitle_, kInnerW);
+    lv_obj_set_pos(lblTitle_, 7, 6);
+    lv_obj_set_width(lblTitle_, kInnerW - 7);
     lv_label_set_long_mode(lblTitle_, LV_LABEL_LONG_DOT);
 
     lblSub_ = lv_label_create(root_);
     lv_obj_set_style_text_font(lblSub_, UiTheme::fontSmall(), LV_PART_MAIN);
     lv_obj_set_style_text_color(lblSub_, lv_color_hex(UiColors::kTextMuted), LV_PART_MAIN);
-    lv_obj_set_pos(lblSub_, 0, 32);
-    lv_obj_set_width(lblSub_, kInnerW);
+    lv_obj_set_pos(lblSub_, 7, 26);
+    lv_obj_set_width(lblSub_, kInnerW - 7);
     lv_label_set_long_mode(lblSub_, LV_LABEL_LONG_DOT);
+
+    lblStats_ = lv_label_create(root_);
+    lv_obj_set_style_text_font(lblStats_, UiTheme::fontSmall(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(lblStats_, lv_color_hex(UiColors::kGold), LV_PART_MAIN);
+    lv_obj_set_pos(lblStats_, 7, 45);
+    lv_obj_set_width(lblStats_, kInnerW - 7);
+    lv_label_set_long_mode(lblStats_, LV_LABEL_LONG_DOT);
 
     lblTag_ = lv_label_create(root_);
     lv_obj_set_style_text_font(lblTag_, UiTheme::fontSmall(), LV_PART_MAIN);
@@ -124,11 +139,19 @@ void CardWidget::bindCard(const CardDef* card, uint8_t availableAp) {
     char costBuf[16];
     std::snprintf(costBuf, sizeof(costBuf), "%u AP", static_cast<unsigned>(card->apCost));
 
+    char statBuf[32];
+    std::snprintf(statBuf, sizeof(statBuf), "P%u R%u%s%s",
+                  static_cast<unsigned>(card->power),
+                  static_cast<unsigned>(card->range),
+                  card->knockback ? " PSH" : "",
+                  card->aoe ? " AOE" : "");
+
     CardVisualSpec spec{};
     spec.title      = card->name;
     spec.subtitle   = card->shortEffect;
     spec.tagText    = kindTag(card->kind);
     spec.badgeText  = costBuf;
+    spec.statText   = statBuf;
     spec.rarity     = card->rarity;
     spec.accentHex  = kindAccentHex(card->kind);
     spec.affordable = (card->kind != CardKind::kCurse) && (availableAp >= card->apCost);
@@ -146,6 +169,7 @@ void CardWidget::setEmpty() {
     spec.subtitle   = "No card bound";
     spec.tagText    = "---";
     spec.badgeText  = "--";
+    spec.statText   = "";
     spec.rarity     = RarityTier::kCommon;
     spec.accentHex  = UiColors::kBorderIron;
     spec.affordable = true;
@@ -153,15 +177,10 @@ void CardWidget::setEmpty() {
 }
 
 void CardWidget::setSelected(bool selected, bool animate) {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     selected_ = selected;
-    if (selected_) {
-        lv_obj_add_state(root_, LV_STATE_CHECKED);
-    } else {
-        lv_obj_clear_state(root_, LV_STATE_CHECKED);
-    }
+    if (selected_) lv_obj_add_state(root_, LV_STATE_CHECKED);
+    else lv_obj_clear_state(root_, LV_STATE_CHECKED);
     updateBorderAndGlow();
 
     const int32_t targetY = selected_ ? kLiftOffsetY : 0;
@@ -174,82 +193,51 @@ void CardWidget::setSelected(bool selected, bool animate) {
     }
 }
 
-bool CardWidget::isSelected() const {
-    return selected_;
-}
+bool CardWidget::isSelected() const { return selected_; }
 
 void CardWidget::setAffordable(bool affordable) {
     affordable_ = affordable;
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     lv_obj_set_style_opa(root_, affordable_ ? LV_OPA_COVER : LV_OPA_70, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(
-        badgePill_,
-        lv_color_hex(affordable_ ? UiColors::kBrassDark : UiColors::kCrimsonDark),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_border_color(
-        badgePill_,
-        lv_color_hex(affordable_ ? UiColors::kBorderBrass : UiColors::kCrimson),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_text_color(
-        lblBadge_,
-        lv_color_hex(affordable_ ? UiColors::kGold : UiColors::kCrimson),
-        LV_PART_MAIN
-    );
+    lv_obj_set_style_bg_color(badgePill_, lv_color_hex(affordable_ ? UiColors::kBrassDark : UiColors::kCrimsonDark), LV_PART_MAIN);
+    lv_obj_set_style_border_color(badgePill_, lv_color_hex(affordable_ ? UiColors::kBorderBrass : UiColors::kCrimson), LV_PART_MAIN);
+    lv_obj_set_style_text_color(lblBadge_, lv_color_hex(affordable_ ? UiColors::kGold : UiColors::kCrimson), LV_PART_MAIN);
 }
 
-bool CardWidget::isAffordable() const {
-    return affordable_;
-}
+bool CardWidget::isAffordable() const { return affordable_; }
 
 void CardWidget::playCastAnimation(bool autoRedraw) {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     selected_ = false;
     lv_obj_clear_state(root_, LV_STATE_CHECKED);
     updateBorderAndGlow();
     stopAnimations();
-
     pendingRedraw_ = autoRedraw;
-    const int32_t curY = lv_obj_get_style_translate_y(root_, LV_PART_MAIN);
-    startTranslateAnim(curY, kCastOffsetY, kCastAnimMs, autoRedraw);
+    startTranslateAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kCastOffsetY, kCastAnimMs, autoRedraw);
     startOpacityAnim(LV_OPA_COVER, LV_OPA_TRANSP, kCastAnimMs);
 }
 
 void CardWidget::playDiscardAnimation(bool autoRedraw) {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     selected_ = false;
     lv_obj_clear_state(root_, LV_STATE_CHECKED);
     updateBorderAndGlow();
     stopAnimations();
-
     pendingRedraw_ = autoRedraw;
-    const int32_t curY = lv_obj_get_style_translate_y(root_, LV_PART_MAIN);
-    startTranslateAnim(curY, kDiscardOffsetY, kDiscardAnimMs, autoRedraw);
+    startTranslateAnim(lv_obj_get_style_translate_y(root_, LV_PART_MAIN), kDiscardOffsetY, kDiscardAnimMs, autoRedraw);
     startOpacityAnim(LV_OPA_COVER, LV_OPA_TRANSP, kDiscardAnimMs);
 }
 
 void CardWidget::playDrawAnimation() {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     stopAnimations();
     pendingRedraw_ = false;
-    const int32_t targetOpa = affordable_ ? LV_OPA_COVER : LV_OPA_70;
     startTranslateAnim(kDrawStartY, 0, kDrawAnimMs, false);
-    startOpacityAnim(LV_OPA_TRANSP, targetOpa, kDrawAnimMs);
+    startOpacityAnim(LV_OPA_TRANSP, affordable_ ? LV_OPA_COVER : LV_OPA_70, kDrawAnimMs);
 }
 
 void CardWidget::resetVisualState() {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     stopAnimations();
     pendingRedraw_ = false;
     selected_      = false;
@@ -259,9 +247,7 @@ void CardWidget::resetVisualState() {
     updateBorderAndGlow();
 }
 
-lv_obj_t* CardWidget::root() const {
-    return root_;
-}
+lv_obj_t* CardWidget::root() const { return root_; }
 
 const char* CardWidget::kindTag(CardKind kind) {
     switch (kind) {
@@ -309,15 +295,15 @@ uint32_t CardWidget::kindAccentHex(CardKind kind) {
 }
 
 void CardWidget::applyVisuals(const CardVisualSpec& spec) {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     rarity_     = spec.rarity;
     affordable_ = spec.affordable;
 
     lv_obj_set_style_bg_color(accentBar_, lv_color_hex(spec.accentHex), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(liveryStripe_, lv_color_hex(spec.accentHex), LV_PART_MAIN);
     lv_label_set_text(lblTitle_, (spec.title != nullptr) ? spec.title : "");
     lv_label_set_text(lblSub_, (spec.subtitle != nullptr) ? spec.subtitle : "");
+    lv_label_set_text(lblStats_, (spec.statText != nullptr) ? spec.statText : "");
     lv_label_set_text(lblTag_, (spec.tagText != nullptr) ? spec.tagText : "");
     lv_obj_set_style_text_color(lblTag_, lv_color_hex(spec.accentHex), LV_PART_MAIN);
     lv_label_set_text(lblBadge_, (spec.badgeText != nullptr) ? spec.badgeText : "");
@@ -326,9 +312,7 @@ void CardWidget::applyVisuals(const CardVisualSpec& spec) {
 }
 
 void CardWidget::updateBorderAndGlow() {
-    if (root_ == nullptr) {
-        return;
-    }
+    if (root_ == nullptr) return;
     const lv_color_t rColor = UiTheme::rarityColor(rarity_);
     lv_obj_set_style_border_color(root_, rColor, LV_PART_MAIN);
     lv_obj_set_style_border_color(root_, lv_color_hex(UiColors::kBorderGlow), LV_STATE_CHECKED);
@@ -352,9 +336,7 @@ void CardWidget::startTranslateAnim(int32_t fromY, int32_t toY, uint32_t duratio
     lv_anim_set_values(&a, fromY, toY);
     lv_anim_set_time(&a, durationMs);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    if (triggerRedraw) {
-        lv_anim_set_ready_cb(&a, onSlideComplete);
-    }
+    if (triggerRedraw) lv_anim_set_ready_cb(&a, onSlideComplete);
     lv_anim_start(&a);
 }
 
@@ -371,30 +353,22 @@ void CardWidget::startOpacityAnim(int32_t fromOpa, int32_t toOpa, uint32_t durat
 
 void CardWidget::onClicked(lv_event_t* e) {
     auto* self = static_cast<CardWidget*>(lv_event_get_user_data(e));
-    if (self != nullptr && self->onTap_ != nullptr) {
-        self->onTap_(self->slotIndex_, self->userData_);
-    }
+    if (self != nullptr && self->onTap_ != nullptr) self->onTap_(self->slotIndex_, self->userData_);
 }
 
 void CardWidget::execTranslateY(void* var, int32_t value) {
     auto* self = static_cast<CardWidget*>(var);
-    if (self != nullptr && self->root_ != nullptr) {
-        lv_obj_set_style_translate_y(self->root_, static_cast<lv_coord_t>(value), LV_PART_MAIN);
-    }
+    if (self != nullptr && self->root_ != nullptr) lv_obj_set_style_translate_y(self->root_, static_cast<lv_coord_t>(value), LV_PART_MAIN);
 }
 
 void CardWidget::execOpacity(void* var, int32_t value) {
     auto* self = static_cast<CardWidget*>(var);
-    if (self != nullptr && self->root_ != nullptr) {
-        lv_obj_set_style_opa(self->root_, static_cast<lv_opa_t>(value), LV_PART_MAIN);
-    }
+    if (self != nullptr && self->root_ != nullptr) lv_obj_set_style_opa(self->root_, static_cast<lv_opa_t>(value), LV_PART_MAIN);
 }
 
 void CardWidget::onSlideComplete(lv_anim_t* anim) {
     auto* self = static_cast<CardWidget*>(anim->var);
-    if (self != nullptr && self->pendingRedraw_) {
-        self->playDrawAnimation();
-    }
+    if (self != nullptr && self->pendingRedraw_) self->playDrawAnimation();
 }
 
 }  // namespace sunkpint

@@ -22,6 +22,17 @@ constexpr uint8_t kStatusPoisoned = (1U << 2);
 constexpr uint8_t kStatusStunned  = (1U << 3);
 constexpr uint8_t kStatusMarked   = (1U << 4);
 
+enum class HeroSpriteStyle : uint8_t {
+    kKegKnight       = 0,
+    kHexSlinger      = 1,
+    kBackAlleyBastard = 2,
+    kPlagueBarber    = 3,
+    kTaxCollector    = 4,
+    kBarrelMancer    = 5,
+    kDoomBard        = 6,
+    kFeralJanitor    = 7
+};
+
 enum class IsoTileType : uint8_t {
     kFloor        = 0,
     kWall         = 1,
@@ -74,18 +85,19 @@ enum class EnemyIntent : uint8_t {
 };
 
 struct IsoEntity {
-    IsoEntityKind kind       = IsoEntityKind::kNone;
-    uint8_t       col        = 0;
-    uint8_t       row        = 0;
-    uint16_t      hp         = 10;
-    uint16_t      maxHp      = 10;
-    uint32_t      accentHex  = 0x4DA3FF;
-    uint8_t       statusMask = 0;
-    EnemyIntent   intent     = EnemyIntent::kNone;
-    uint8_t       intentVal  = 0;
-    bool          dunceCap   = false;
-    bool          alive      = true;
-    char          name[24]   = "";
+    IsoEntityKind   kind        = IsoEntityKind::kNone;
+    HeroSpriteStyle heroStyle   = HeroSpriteStyle::kKegKnight;
+    uint8_t         col         = 0;
+    uint8_t         row         = 0;
+    uint16_t        hp          = 10;
+    uint16_t        maxHp       = 10;
+    uint32_t        accentHex   = 0x4DA3FF;
+    uint8_t         statusMask  = 0;
+    EnemyIntent     intent      = EnemyIntent::kNone;
+    uint8_t         intentVal   = 0;
+    bool            dunceCap    = false;
+    bool            alive       = true;
+    char            name[24]    = "";
 };
 
 struct IsoRoomState {
@@ -126,6 +138,7 @@ public:
     void showPopup(uint8_t col, uint8_t row, const char* text, uint32_t colorHex);
     void triggerShake();
 
+    static HeroSpriteStyle spriteStyleFromClassId(const char* classId);
     static bool screenToTile(lv_coord_t localX, lv_coord_t localY, uint8_t& outCol, uint8_t& outRow);
     static void tileToScreen(uint8_t col, uint8_t row, int32_t& outCx, int32_t& outCy);
 
@@ -144,6 +157,7 @@ public:
 
 private:
     void clearBuffer(lv_color_t color);
+    void applyBiomeVignette(uint8_t floorNum);
     void putPixel(int32_t x, int32_t y, lv_color_t color);
     void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t color);
     void drawLine(int32_t x0, int32_t y0, int32_t x1, int32_t y1, lv_color_t color);
@@ -155,6 +169,8 @@ private:
 
     void drawTile(const IsoRoomState& room, uint8_t col, uint8_t row);
     void drawTileProp(IsoTileType type, IsoVisibility vis, int32_t cx, int32_t cy);
+    void drawFriendlySprite(const IsoEntity& entity, int32_t cx, int32_t cy);
+    void drawFoeSprite(const IsoEntity& entity, int32_t cx, int32_t cy);
     void drawEntity(const IsoEntity& entity, IsoVisibility vis);
 
     static lv_color_t shadeForVisibility(lv_color_t base, IsoVisibility vis);

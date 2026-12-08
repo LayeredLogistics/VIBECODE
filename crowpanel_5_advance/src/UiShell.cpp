@@ -228,6 +228,17 @@ void UiShell::animateCardDiscard(uint8_t slotIdx, bool autoRedraw) {
     dockCards_[slotIdx].playDiscardAnimation(autoRedraw);
 }
 
+void UiShell::stepDockSelection(int8_t delta) {
+    if (!initialized_ || kDockSlotCount == 0U) return;
+    int32_t cur = (selectedSlot_ < 0) ? 0 : static_cast<int32_t>(selectedSlot_);
+    const int32_t count = static_cast<int32_t>(kDockSlotCount);
+    cur = (cur + static_cast<int32_t>(delta)) % count;
+    if (cur < 0) cur += count;
+    const uint8_t nextIdx = static_cast<uint8_t>(cur);
+    selectDockSlot(nextIdx);
+    if (cb_.onDockSlotTapped != nullptr) cb_.onDockSlotTapped(mode_, nextIdx);
+}
+
 void UiShell::updateTopBar(const TopBarState& state) {
     if (!initialized_) return;
     lv_obj_set_style_text_color(lblRoleSeat_, lv_color_hex(state.isMaster ? UiColors::kGold : UiColors::kTextParchment), LV_PART_MAIN);
@@ -583,6 +594,7 @@ void UiShell::buildRightPanel(lv_obj_t* scr) {
 void UiShell::buildBottomDock(lv_obj_t* scr) {
     bottomDock_ = makeStaticBox(scr, 0, UiLayout::kTopBarH + UiLayout::kStageH, UiLayout::kScreenW, UiLayout::kBottomDockH, UiTheme::bottomDockStyle());
     lv_obj_add_flag(bottomDock_, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(bottomDock_, onDockGestureEvent, LV_EVENT_GESTURE, this);
     for (uint8_t i = 0; i < kDockSlotCount; ++i) {
         const lv_coord_t x = UiLayout::kCardGap + static_cast<lv_coord_t>(i) * (UiLayout::kCardW + UiLayout::kCardGap);
         dockCards_[i].create(bottomDock_, i, x, 8, onDockCardTapped, this);
@@ -762,7 +774,7 @@ void UiShell::applyModeVisuals() {
         } else {
             lv_obj_clear_flag(btnNextClass_, LV_OBJ_FLAG_HIDDEN);
             lv_label_set_text(lblStageBanner_, "THE RUSTY TANKARD");
-            lv_label_set_text(lblStageSub_, "Tavern Hub  |  Double-tap any dock card to open");
+            lv_label_set_text(lblStageSub_, "Tavern Hub  |  Swipe or double-tap dock cards");
             lv_label_set_text(lblModeToggle_, "DELVE FLOOR 1");
             setInspectorText("TAVERN HUB", "Cycle classes, summon AI, or tap DELVE FLOOR 1.");
         }
@@ -808,6 +820,7 @@ void UiShell::refreshDockCards() {
             spec.subtitle   = (i == 0U) ? bountySub_ : ((i == 2U) ? gossipSub_ : ((i == 3U) ? shameSub_ : p.subtitle));
             spec.tagText    = p.tag;
             spec.badgeText  = (i == 0U) ? bountyBadge_ : ((i == 3U) ? shameBadge_ : p.badge);
+            spec.statText   = (i == 3U) ? "4-STRIKE RIP" : "DOUBLE-TAP";
             spec.rarity     = (i == 3U && shameStrikes_ > 0U) ? RarityTier::kEpic : p.rarity;
             spec.accentHex  = (i == 3U && shameStrikes_ > 0U) ? UiColors::kCrimson : p.accentHex;
             spec.affordable = true;
@@ -856,6 +869,16 @@ void UiShell::handleDockTap(uint8_t slotIdx) {
 void UiShell::onDockCardTapped(uint8_t slotIdx, void* userData) {
     auto* self = static_cast<UiShell*>(userData);
     if (self != nullptr) self->handleDockTap(slotIdx);
+}
+
+void UiShell::onDockGestureEvent(lv_event_t* e) {
+    auto* self = static_cast<UiShell*>(lv_event_get_user_data(e));
+    if (self == nullptr) return;
+    lv_indev_t* indev = lv_indev_get_act();
+    if (indev == nullptr) return;
+    const lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (dir == LV_DIR_LEFT) self->stepDockSelection(1);
+    else if (dir == LV_DIR_RIGHT) self->stepDockSelection(-1);
 }
 
 void UiShell::onModeBtnEvent(lv_event_t* e) {

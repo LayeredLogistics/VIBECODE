@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace sunkpint {
 
@@ -20,16 +21,34 @@ constexpr int32_t kWallRise  = 22;
 constexpr int32_t kOriginX   = 360;
 constexpr int32_t kOriginY   = 58;
 
-constexpr uint32_t kBgHex         = 0x0B090F;
-constexpr uint32_t kStoneLightHex = 0x38334A;
-constexpr uint32_t kStoneDarkHex  = 0x2E2A3D;
-constexpr uint32_t kStoneLeftHex  = 0x211D2D;
-constexpr uint32_t kStoneRightHex = 0x16131E;
-constexpr uint32_t kWallTopHex    = 0x524B68;
-constexpr uint32_t kWallLeftHex   = 0x363147;
-constexpr uint32_t kWallRightHex  = 0x242031;
-constexpr uint32_t kPitHex        = 0x07050B;
-constexpr uint32_t kUnseenHex     = 0x100D17;
+struct BiomePalette {
+    uint32_t bgHex;
+    uint32_t stoneLightHex;
+    uint32_t stoneDarkHex;
+    uint32_t stoneLeftHex;
+    uint32_t stoneRightHex;
+    uint32_t wallTopHex;
+    uint32_t wallLeftHex;
+    uint32_t wallRightHex;
+};
+
+constexpr BiomePalette kBiomes[4] = {
+    // Floor 1 (mod 4 == 1): Classic Sunken Cellar
+    {0x0B090F, 0x38334A, 0x2E2A3D, 0x211D2D, 0x16131E, 0x524B68, 0x363147, 0x242031},
+    // Floor 2 (mod 4 == 2): Flooded Cistern
+    {0x070E14, 0x254254, 0x1D3545, 0x142633, 0x0D1922, 0x355D75, 0x223E50, 0x162936},
+    // Floor 3 (mod 4 == 3): Scorched Distillery
+    {0x120809, 0x4A2B26, 0x3C221F, 0x2B1614, 0x1C0E0D, 0x693C33, 0x452620, 0x2E1915},
+    // Floor 4 / 0: Deep Vault Catacombs
+    {0x0A0812, 0x342C4A, 0x29223B, 0x1D172B, 0x130F1D, 0x4E426E, 0x332B4A, 0x221C32}
+};
+
+constexpr uint32_t kPitHex    = 0x07050B;
+constexpr uint32_t kUnseenHex = 0x100D17;
+
+const BiomePalette& biomeForFloor(uint8_t floorNum) {
+    return kBiomes[floorNum % 4U];
+}
 
 void copyStr(char* dst, size_t dstSize, const char* src) {
     if (dst == nullptr || dstSize == 0U) return;
@@ -48,6 +67,18 @@ uint32_t intentColorHex(EnemyIntent intent) {
 }
 
 }  // namespace
+
+HeroSpriteStyle IsoRenderer::spriteStyleFromClassId(const char* classId) {
+    if (classId == nullptr) return HeroSpriteStyle::kKegKnight;
+    if (std::strcmp(classId, "hex_slinger") == 0)       return HeroSpriteStyle::kHexSlinger;
+    if (std::strcmp(classId, "back_alley_bastard") == 0) return HeroSpriteStyle::kBackAlleyBastard;
+    if (std::strcmp(classId, "plague_barber") == 0)     return HeroSpriteStyle::kPlagueBarber;
+    if (std::strcmp(classId, "tax_collector") == 0)     return HeroSpriteStyle::kTaxCollector;
+    if (std::strcmp(classId, "barrel_mancer") == 0)     return HeroSpriteStyle::kBarrelMancer;
+    if (std::strcmp(classId, "doom_bard") == 0)         return HeroSpriteStyle::kDoomBard;
+    if (std::strcmp(classId, "feral_janitor") == 0)     return HeroSpriteStyle::kFeralJanitor;
+    return HeroSpriteStyle::kKegKnight;
+}
 
 IsoRenderer::IsoRenderer()
     : canvas_(nullptr), popupLabel_(nullptr), canvasBuf_(nullptr),
@@ -87,7 +118,7 @@ bool IsoRenderer::init(lv_obj_t* parent, IsoTileTapCallback onTileTap, void* use
     lv_obj_add_flag(popupLabel_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(popupLabel_, LV_OBJ_FLAG_CLICKABLE);
 
-    clearBuffer(lv_color_hex(kBgHex));
+    clearBuffer(lv_color_hex(kBiomes[1].bgHex));
     lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
 
     ready_ = true;
@@ -135,7 +166,8 @@ bool IsoRenderer::isVisible() const {
 
 void IsoRenderer::render(const IsoRoomState& room) {
     if (!ready_ || canvasBuf_ == nullptr || canvas_ == nullptr) return;
-    clearBuffer(lv_color_hex(kBgHex));
+    const BiomePalette& bio = biomeForFloor(room.floorNum);
+    clearBuffer(lv_color_hex(bio.bgHex));
 
     for (uint8_t row = 0; row < kIsoRows; ++row) {
         for (uint8_t col = 0; col < kIsoCols; ++col) {
@@ -144,6 +176,7 @@ void IsoRenderer::render(const IsoRoomState& room) {
             if (entIdx >= 0) drawEntity(room.entities[entIdx], room.vis[row][col]);
         }
     }
+    applyBiomeVignette(room.floorNum);
     lv_obj_invalidate(canvas_);
 }
 
@@ -338,6 +371,23 @@ void IsoRenderer::clearBuffer(lv_color_t color) {
     std::fill(canvasBuf_, canvasBuf_ + static_cast<size_t>(kIsoCanvasW) * kIsoCanvasH, color);
 }
 
+void IsoRenderer::applyBiomeVignette(uint8_t floorNum) {
+    const lv_color_t edgeTint = lv_color_hex(biomeForFloor(floorNum).bgHex);
+    constexpr int32_t kBorderW = 14;
+    for (int32_t y = 0; y < kIsoCanvasH; ++y) {
+        const int32_t dyEdge = std::min<int32_t>(y, kIsoCanvasH - 1 - y);
+        lv_color_t* rowPtr = canvasBuf_ + y * kIsoCanvasW;
+        for (int32_t x = 0; x < kIsoCanvasW; ++x) {
+            const int32_t dxEdge = std::min<int32_t>(x, kIsoCanvasW - 1 - x);
+            const int32_t edgeDist = std::min<int32_t>(dxEdge, dyEdge);
+            if (edgeDist < kBorderW) {
+                const uint8_t mixOpa = static_cast<uint8_t>(((kBorderW - edgeDist) * 140) / kBorderW);
+                rowPtr[x] = lv_color_mix(edgeTint, rowPtr[x], mixOpa);
+            }
+        }
+    }
+}
+
 void IsoRenderer::putPixel(int32_t x, int32_t y, lv_color_t color) {
     if (x >= 0 && x < kIsoCanvasW && y >= 0 && y < kIsoCanvasH) canvasBuf_[y * kIsoCanvasW + x] = color;
 }
@@ -412,8 +462,9 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
     int32_t cx = 0, cy = 0;
     tileToScreen(col, row, cx, cy);
 
-    const IsoVisibility vis  = room.vis[row][col];
-    const IsoTileType   type = room.tiles[row][col];
+    const BiomePalette& bio = biomeForFloor(room.floorNum);
+    const IsoVisibility vis = room.vis[row][col];
+    const IsoTileType type  = room.tiles[row][col];
 
     if (vis == IsoVisibility::kUnseen) {
         fillDiamond(cx, cy, kTileHalfW - 1, kTileHalfH - 1, lv_color_hex(kUnseenHex));
@@ -429,10 +480,10 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
     if (type == IsoTileType::kWall || type == IsoTileType::kCrackedWall) {
         const int32_t topY = cy - kWallRise;
         fillIsoExtrusion(cx, topY, kTileHalfW - 2, kTileHalfH - 1, kWallRise + kTileDepth,
-                         shadeForVisibility(lv_color_hex(kWallLeftHex), vis),
-                         shadeForVisibility(lv_color_hex(kWallRightHex), vis));
+                         shadeForVisibility(lv_color_hex(bio.wallLeftHex), vis),
+                         shadeForVisibility(lv_color_hex(bio.wallRightHex), vis));
         fillDiamond(cx, topY, kTileHalfW - 2, kTileHalfH - 1,
-                    shadeForVisibility(lv_color_hex(kWallTopHex), vis));
+                    shadeForVisibility(lv_color_hex(bio.wallTopHex), vis));
         drawDiamondOutline(cx, topY, kTileHalfW - 2, kTileHalfH - 1,
                            shadeForVisibility(lv_color_hex(0x746C8E), vis));
         if (type == IsoTileType::kCrackedWall) {
@@ -445,11 +496,11 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
     }
 
     const bool alt = ((col + row) & 1U) != 0U;
-    lv_color_t topColor = shadeForVisibility(lv_color_hex(alt ? kStoneLightHex : kStoneDarkHex), vis);
+    lv_color_t topColor = shadeForVisibility(lv_color_hex(alt ? bio.stoneLightHex : bio.stoneDarkHex), vis);
     if (vis == IsoVisibility::kLit && room.entityCount > 0U && room.entities[0].alive) {
         const int32_t dHero = std::abs(static_cast<int32_t>(col) - room.entities[0].col) +
                               std::abs(static_cast<int32_t>(row) - room.entities[0].row);
-        if (dHero <= 1) topColor = lv_color_mix(lv_color_hex(0xD69C3A), topColor, 34);
+        if (dHero <= 1) topColor = lv_color_mix(lv_color_hex(0xD69C3A), topColor, 38);
     }
 
     const IsoHighlight hi = room.highlights[row][col];
@@ -458,8 +509,8 @@ void IsoRenderer::drawTile(const IsoRoomState& room, uint8_t col, uint8_t row) {
     else if (hi == IsoHighlight::kHazard) topColor = lv_color_mix(lv_color_hex(UiColors::kViolet), topColor, 100);
 
     fillIsoExtrusion(cx, cy, kTileHalfW - 1, kTileHalfH - 1, kTileDepth,
-                     shadeForVisibility(lv_color_hex(kStoneLeftHex), vis),
-                     shadeForVisibility(lv_color_hex(kStoneRightHex), vis));
+                     shadeForVisibility(lv_color_hex(bio.stoneLeftHex), vis),
+                     shadeForVisibility(lv_color_hex(bio.stoneRightHex), vis));
     fillDiamond(cx, cy, kTileHalfW - 1, kTileHalfH - 1, topColor);
     drawDiamondOutline(cx, cy, kTileHalfW - 1, kTileHalfH - 1,
                        shadeForVisibility(lv_color_hex(0x4D4663), vis));
@@ -536,6 +587,87 @@ void IsoRenderer::drawTileProp(IsoTileType type, IsoVisibility vis, int32_t cx, 
     }
 }
 
+void IsoRenderer::drawFriendlySprite(const IsoEntity& entity, int32_t cx, int32_t cy) {
+    const lv_color_t accent = lv_color_hex(entity.accentHex);
+    const lv_color_t dark   = lv_color_mix(accent, lv_color_black(), 120);
+    const lv_color_t light  = lv_color_mix(accent, lv_color_white(), 180);
+    const lv_color_t gold   = lv_color_hex(UiColors::kGold);
+
+    fillRect(cx - 11, cy - 24, 22, 24, dark);
+    fillRect(cx - 8, cy - 21, 16, 17, accent);
+    fillRect(cx - 12, cy - 22, 24, 4, gold);
+    fillCircle(cx, cy - 30, 8, light);
+
+    // Distinct 8-class silhouette motifs (Phase 9)
+    switch (entity.heroStyle) {
+        case HeroSpriteStyle::kHexSlinger:
+            fillRect(cx - 10, cy - 36, 20, 3, gold);
+            fillRect(cx - 6, cy - 41, 12, 5, dark);
+            drawLine(cx + 12, cy - 14, cx + 20, cy - 18, gold);
+            break;
+        case HeroSpriteStyle::kBackAlleyBastard:
+            fillRect(cx - 10, cy - 35, 20, 4, lv_color_hex(0x2A2338));
+            drawLine(cx - 12, cy - 12, cx - 18, cy - 22, lv_color_hex(0xE2DFEE));
+            break;
+        case HeroSpriteStyle::kPlagueBarber:
+            fillCircle(cx, cy - 30, 8, lv_color_hex(0x5E576E));
+            fillRect(cx - 2, cy - 29, 4, 6, gold);
+            drawLine(cx + 13, cy - 8, cx + 13, cy - 28, lv_color_hex(0x8CE642));
+            break;
+        case HeroSpriteStyle::kTaxCollector:
+            fillRect(cx - 8, cy - 39, 16, 6, gold);
+            fillRect(cx - 14, cy - 14, 6, 7, gold);
+            break;
+        case HeroSpriteStyle::kBarrelMancer:
+            fillRect(cx - 11, cy - 22, 22, 20, lv_color_hex(0x8C5320));
+            fillRect(cx - 12, cy - 18, 24, 3, gold);
+            fillCircle(cx + 15, cy - 24, 4, lv_color_hex(0xFF8C24));
+            break;
+        case HeroSpriteStyle::kDoomBard:
+            drawLine(cx - 8, cy - 36, cx - 15, cy - 45, lv_color_hex(UiColors::kViolet));
+            fillRect(cx + 11, cy - 24, 6, 12, gold);
+            break;
+        case HeroSpriteStyle::kFeralJanitor:
+            drawLine(cx + 13, cy - 4, cx + 15, cy - 32, lv_color_hex(0x8C5320));
+            fillRect(cx + 10, cy - 36, 10, 5, lv_color_hex(0xE6DFC8));
+            break;
+        case HeroSpriteStyle::kKegKnight:
+        default:
+            fillRect(cx - 13, cy - 18, 6, 14, gold);
+            break;
+    }
+
+    if (entity.dunceCap) {
+        const lv_color_t cap = lv_color_hex(0xF5F0D8);
+        drawLine(cx, cy - 46, cx - 7, cy - 35, cap);
+        drawLine(cx, cy - 46, cx + 7, cy - 35, cap);
+        fillRect(cx - 5, cy - 39, 11, 5, cap);
+    }
+}
+
+void IsoRenderer::drawFoeSprite(const IsoEntity& entity, int32_t cx, int32_t cy) {
+    const lv_color_t accent = lv_color_hex(entity.accentHex);
+    const lv_color_t dark   = lv_color_mix(accent, lv_color_black(), 120);
+    const bool isBoss       = (entity.kind == IsoEntityKind::kBoss);
+    const int32_t hw        = isBoss ? 15 : 11;
+    const int32_t bh        = isBoss ? 27 : 20;
+
+    fillRect(cx - hw, cy - bh, hw * 2, bh, dark);
+    fillCircle(cx, cy - bh - 6, isBoss ? 10 : 8, accent);
+    fillRect(cx - 4, cy - bh - 8, 2, 2, lv_color_hex(UiColors::kGold));
+    fillRect(cx + 2, cy - bh - 8, 2, 2, lv_color_hex(UiColors::kGold));
+
+    if (isBoss) {
+        fillRect(cx - 10, cy - bh - 19, 20, 4, lv_color_hex(UiColors::kGold));
+        drawLine(cx - hw, cy - bh, cx - hw - 6, cy - bh - 10, lv_color_hex(UiColors::kCrimson));
+        drawLine(cx + hw, cy - bh, cx + hw + 6, cy - bh - 10, lv_color_hex(UiColors::kCrimson));
+    } else if (entity.intent == EnemyIntent::kPoison) {
+        fillCircle(cx + hw + 4, cy - 10, 4, lv_color_hex(0x8CE642));
+    } else if (entity.intent == EnemyIntent::kCharge) {
+        fillRect(cx - hw - 5, cy - 14, 5, 10, lv_color_hex(UiColors::kGold));
+    }
+}
+
 void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
     if (!entity.alive) return;
     const bool isFriendly = (entity.kind == IsoEntityKind::kHero ||
@@ -547,11 +679,6 @@ void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
     tileToScreen(entity.col, entity.row, cx, cy);
     fillDiamond(cx, cy + 3, (entity.kind == IsoEntityKind::kCat) ? 14 : 22, 9, lv_color_hex(0x0A0810));
 
-    const lv_color_t accent = lv_color_hex(entity.accentHex);
-    const lv_color_t dark   = lv_color_mix(accent, lv_color_black(), 120);
-    const lv_color_t light  = lv_color_mix(accent, lv_color_white(), 180);
-    const bool isBoss       = (entity.kind == IsoEntityKind::kBoss);
-
     if (entity.kind == IsoEntityKind::kCat) {
         fillRect(cx - 8, cy - 12, 16, 11, lv_color_hex(0xE68A2E));
         fillCircle(cx + 6, cy - 14, 5, lv_color_hex(0xF5A442));
@@ -561,27 +688,11 @@ void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
         return;
     }
 
-    if (isFriendly) {
-        fillRect(cx - 11, cy - 24, 22, 24, dark);
-        fillRect(cx - 8, cy - 21, 16, 17, accent);
-        fillRect(cx - 12, cy - 22, 24, 4, lv_color_hex(UiColors::kGold));
-        fillCircle(cx, cy - 30, 8, light);
-        if (entity.dunceCap) {
-            const lv_color_t cap = lv_color_hex(0xF5F0D8);
-            drawLine(cx, cy - 46, cx - 7, cy - 35, cap);
-            drawLine(cx, cy - 46, cx + 7, cy - 35, cap);
-            fillRect(cx - 5, cy - 39, 11, 5, cap);
-        }
-    } else {
-        const int32_t hw = isBoss ? 14 : 11, bh = isBoss ? 26 : 20;
-        fillRect(cx - hw, cy - bh, hw * 2, bh, dark);
-        fillCircle(cx, cy - bh - 6, isBoss ? 10 : 8, accent);
-        fillRect(cx - 4, cy - bh - 8, 2, 2, lv_color_hex(UiColors::kGold));
-        fillRect(cx + 2, cy - bh - 8, 2, 2, lv_color_hex(UiColors::kGold));
-        if (isBoss) fillRect(cx - 9, cy - bh - 18, 18, 4, lv_color_hex(UiColors::kGold));
-    }
+    const bool isBoss = (entity.kind == IsoEntityKind::kBoss);
+    if (isFriendly) drawFriendlySprite(entity, cx, cy);
+    else drawFoeSprite(entity, cx, cy);
 
-    const int32_t barW  = 34, barY = isBoss ? (cy - 52) : (cy - 44);
+    const int32_t barW  = 34, barY = isBoss ? (cy - 54) : (cy - 44);
     const uint16_t maxH = (entity.maxHp > 0U) ? entity.maxHp : 1U;
     const int32_t fillW = static_cast<int32_t>((static_cast<uint32_t>(entity.hp) * (barW - 2)) / maxH);
     fillRect(cx - barW / 2, barY, barW, 6, lv_color_hex(0x160C12));
@@ -590,9 +701,13 @@ void IsoRenderer::drawEntity(const IsoEntity& entity, IsoVisibility vis) {
                  lv_color_hex(isFriendly ? UiColors::kEmerald : UiColors::kCrimson));
     }
 
-    // Telegraphed Enemy Intent pip above HP bar
+    // Overhead nameplate pip above HP bar
+    const uint32_t plateHex = isBoss ? UiColors::kGold : (isFriendly ? UiColors::kArcane : UiColors::kCrimson);
+    fillRect(cx - 12, barY - 5, 24, 3, lv_color_hex(plateHex));
+
+    // Telegraphed Enemy Intent pip
     if (!isFriendly && entity.intent != EnemyIntent::kNone) {
-        fillDiamond(cx, barY - 6, 5, 4, lv_color_hex(intentColorHex(entity.intent)));
+        fillDiamond(cx, barY - 10, 5, 4, lv_color_hex(intentColorHex(entity.intent)));
     }
 
     // Status effect dots right of HP bar
