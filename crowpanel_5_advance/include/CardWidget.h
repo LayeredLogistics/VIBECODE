@@ -16,6 +16,7 @@ struct CardVisualSpec {
     const char* tagText     = "";
     const char* badgeText   = "";
     const char* statText    = "";
+    CardKind    kind        = CardKind::kAttack;
     RarityTier  rarity      = RarityTier::kCommon;
     uint32_t    accentHex   = UiColors::kBorderBrass;
     bool        affordable  = true;
@@ -63,6 +64,7 @@ public:
 
 private:
     void applyVisuals(const CardVisualSpec& spec);
+    void applyEmblemMotif(CardKind kind, uint32_t accentHex);
     void updateBorderAndGlow();
     void stopAnimations();
     void startTranslateYAnim(int32_t fromY, int32_t toY, uint32_t durationMs, bool triggerRedraw);
@@ -76,12 +78,15 @@ private:
     static void onSlideComplete(lv_anim_t* anim);
 
     lv_obj_t*       root_;
-    lv_obj_t*       accentBar_;
-    lv_obj_t*       liveryStripe_;
+    lv_obj_t*       headerBanner_;
+    lv_obj_t*       lblHeaderTag_;
+    lv_obj_t*       emblemBox_;
+    lv_obj_t*       emblemCore_;
+    lv_obj_t*       emblemAccent_;
+    lv_obj_t*       parchmentPanel_;
     lv_obj_t*       lblTitle_;
     lv_obj_t*       lblSub_;
     lv_obj_t*       lblStats_;
-    lv_obj_t*       lblTag_;
     lv_obj_t*       badgePill_;
     lv_obj_t*       lblBadge_;
 

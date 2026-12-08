@@ -847,7 +847,8 @@ void UiShell::refreshDockCards() {
             spec.subtitle   = (i == 0U) ? bountySub_ : ((i == 2U) ? gossipSub_ : ((i == 3U) ? shameSub_ : p.subtitle));
             spec.tagText    = p.tag;
             spec.badgeText  = (i == 0U) ? bountyBadge_ : ((i == 3U) ? shameBadge_ : p.badge);
-            spec.statText   = (i == 3U) ? "4-STRIKE RIP" : "DOUBLE-TAP";
+            spec.statText   = "";
+            spec.kind       = (i == 3U) ? CardKind::kCurse : CardKind::kUtility;
             spec.rarity     = (i == 3U && shameStrikes_ > 0U) ? RarityTier::kEpic : p.rarity;
             spec.accentHex  = (i == 3U && shameStrikes_ > 0U) ? UiColors::kCrimson : p.accentHex;
             spec.affordable = true;
