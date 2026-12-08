@@ -119,7 +119,7 @@ bool IsoRenderer::init(lv_obj_t* parent, IsoTileTapCallback onTileTap, void* use
     lv_obj_set_style_text_font(popupLabel_, UiTheme::fontMedium(), LV_PART_MAIN);
     lv_obj_set_style_text_color(popupLabel_, lv_color_hex(UiColors::kGold), LV_PART_MAIN);
     lv_obj_set_style_bg_color(popupLabel_, lv_color_hex(0x120B18), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(popupLabel_, LV_OPA_80, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(popupLabel_, LV_OPA_90, LV_PART_MAIN);
     lv_obj_set_style_border_color(popupLabel_, lv_color_hex(UiColors::kGold), LV_PART_MAIN);
     lv_obj_set_style_border_width(popupLabel_, 1, LV_PART_MAIN);
     lv_obj_set_style_radius(popupLabel_, 5, LV_PART_MAIN);
@@ -150,8 +150,11 @@ bool IsoRenderer::isReady() const { return ready_; }
 
 void IsoRenderer::setVisible(bool visible) {
     if (!ready_ || !canvas_) return;
-    if (visible) { lv_obj_clear_flag(canvas_, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(canvas_); }
-    else {
+    if (visible) {
+        lv_obj_clear_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(canvas_);
+        if (popupLabel_ && !lv_obj_has_flag(popupLabel_, LV_OBJ_FLAG_HIDDEN)) lv_obj_move_foreground(popupLabel_);
+    } else {
         for (uint8_t i = 0; i < kMaxNameplates; ++i) if (nameplateLbl_[i]) lv_obj_add_flag(nameplateLbl_[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -188,6 +191,7 @@ void IsoRenderer::render(const IsoRoomState& room) {
     applyRadialTorchGlow(room);
     applyBiomeVignette(room.floorNum);
     syncNameplates(room);
+    if (popupLabel_ && !lv_obj_has_flag(popupLabel_, LV_OBJ_FLAG_HIDDEN)) lv_obj_move_foreground(popupLabel_);
     lv_obj_invalidate(canvas_);
 }
 
@@ -214,17 +218,19 @@ void IsoRenderer::syncNameplates(const IsoRoomState& room) {
 void IsoRenderer::showPopup(uint8_t col, uint8_t row, const char* text, uint32_t colorHex) {
     if (!ready_ || !popupLabel_ || !text) return;
     int32_t cx = 0, cy = 0; tileToScreen(col, row, cx, cy);
+    const int32_t startY = clampVal(cy - 92, 6, kIsoCanvasH - 36);
+    const int32_t endY   = clampVal(cy - 122, 4, kIsoCanvasH - 42);
     lv_anim_del(popupLabel_, execPopupY); lv_anim_del(popupLabel_, execPopupOpa);
     lv_label_set_text(popupLabel_, text);
     lv_obj_set_style_text_color(popupLabel_, lv_color_hex(colorHex), LV_PART_MAIN);
     lv_obj_set_style_border_color(popupLabel_, lv_color_hex(colorHex), LV_PART_MAIN);
-    lv_obj_set_pos(popupLabel_, static_cast<lv_coord_t>(cx - 38), static_cast<lv_coord_t>(cy - 54));
+    lv_obj_set_pos(popupLabel_, static_cast<lv_coord_t>(clampVal(cx - 38, 6, kIsoCanvasW - 92)), static_cast<lv_coord_t>(startY));
     lv_obj_set_style_opa(popupLabel_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(popupLabel_, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(popupLabel_);
     lv_anim_t ay; lv_anim_init(&ay); lv_anim_set_var(&ay, popupLabel_); lv_anim_set_exec_cb(&ay, execPopupY);
-    lv_anim_set_values(&ay, cy - 54, cy - 88); lv_anim_set_time(&ay, 740); lv_anim_set_path_cb(&ay, lv_anim_path_ease_out); lv_anim_start(&ay);
+    lv_anim_set_values(&ay, startY, endY); lv_anim_set_time(&ay, 780); lv_anim_set_path_cb(&ay, lv_anim_path_ease_out); lv_anim_start(&ay);
     lv_anim_t ao; lv_anim_init(&ao); lv_anim_set_var(&ao, popupLabel_); lv_anim_set_exec_cb(&ao, execPopupOpa);
-    lv_anim_set_values(&ao, LV_OPA_COVER, LV_OPA_TRANSP); lv_anim_set_delay(&ao, 400); lv_anim_set_time(&ao, 340); lv_anim_set_ready_cb(&ao, onPopupDone); lv_anim_start(&ao);
+    lv_anim_set_values(&ao, LV_OPA_COVER, LV_OPA_TRANSP); lv_anim_set_delay(&ao, 440); lv_anim_set_time(&ao, 340); lv_anim_set_ready_cb(&ao, onPopupDone); lv_anim_start(&ao);
 }
 
 void IsoRenderer::triggerShake() {

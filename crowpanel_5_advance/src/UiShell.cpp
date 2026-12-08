@@ -231,7 +231,7 @@ void UiShell::triggerRoomPulseR3() {
     lv_anim_init(&a);
     lv_anim_set_var(&a, hudRoomPill_);
     lv_anim_set_exec_cb(&a, execPillPulse);
-    lv_anim_set_values(&a, 276, 256);
+    lv_anim_set_values(&a, 340, 320);
     lv_anim_set_time(&a, kRoomPulseMs);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_start(&a);
@@ -647,19 +647,22 @@ void UiShell::buildStage(lv_obj_t* scr) {
 }
 
 void UiShell::buildDungeonHud() {
-    hudStatsBubble_ = makeGlassPill(stage_, UiColors::kBorderIron);
-    lv_obj_set_size(hudStatsBubble_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    hudStatsBubble_ = lv_obj_create(stage_);
+    lv_obj_remove_style_all(hudStatsBubble_);
+    lv_obj_set_size(hudStatsBubble_, 236, 26);
     lv_obj_set_pos(hudStatsBubble_, 10, 8);
+    lv_obj_clear_flag(hudStatsBubble_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(hudStatsBubble_, LV_OBJ_FLAG_CLICKABLE);
     lblHudHp_   = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kCrimson, "HP 24");
     lv_obj_set_pos(lblHudHp_, 0, 0);
     lblHudAp_   = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kArcane, "AP 6");
-    lv_obj_set_pos(lblHudAp_, 62, 0);
+    lv_obj_set_pos(lblHudAp_, 76, 0);
     lblHudGold_ = makeLabel(hudStatsBubble_, UiTheme::fontSmall(), UiColors::kGold, "50G");
-    lv_obj_set_pos(lblHudGold_, 118, 0);
+    lv_obj_set_pos(lblHudGold_, 146, 0);
 
     hudRoomPill_ = makeGlassPill(stage_, UiColors::kBorderBrass);
     lv_obj_set_size(hudRoomPill_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_pos(hudRoomPill_, 10, 40);
+    lv_obj_align(hudRoomPill_, LV_ALIGN_BOTTOM_LEFT, 10, -10);
     lblHudRoom_ = makeLabel(hudRoomPill_, UiTheme::fontSmall(), UiColors::kGold, "F1-R1");
 
     hudFloorBanner_ = makeGlassPill(stage_, UiColors::kGold);
@@ -671,16 +674,16 @@ void UiShell::buildDungeonHud() {
     lv_obj_add_flag(hudFloorBanner_, LV_OBJ_FLAG_HIDDEN);
 
     hudToastPill_ = makeGlassPill(stage_, UiColors::kBorderIron);
-    lv_obj_set_size(hudToastPill_, 256, 62);
+    lv_obj_set_size(hudToastPill_, 324, 86);
     lv_obj_align(hudToastPill_, LV_ALIGN_TOP_RIGHT, -10, 8);
-    lblHudToastTitle_ = makeLabel(hudToastPill_, UiTheme::fontSmall(), UiColors::kGold, "CELLAR DELVE");
+    lblHudToastTitle_ = makeLabel(hudToastPill_, UiTheme::fontMedium(), UiColors::kGold, "CELLAR DELVE");
     lv_obj_set_pos(lblHudToastTitle_, 0, 0);
-    lv_obj_set_width(lblHudToastTitle_, 234);
+    lv_obj_set_width(lblHudToastTitle_, 302);
     lv_label_set_long_mode(lblHudToastTitle_, LV_LABEL_LONG_DOT);
 
     lblHudToastBody_ = makeLabel(hudToastPill_, UiTheme::fontSmall(), UiColors::kTextParchment, "");
-    lv_obj_set_pos(lblHudToastBody_, 0, 18);
-    lv_obj_set_size(hudToastPill_, 234, 36);
+    lv_obj_set_pos(lblHudToastBody_, 0, 24);
+    lv_obj_set_size(hudToastPill_, 302, 52);
     lv_label_set_long_mode(lblHudToastBody_, LV_LABEL_LONG_WRAP);
 
     btnDungeonAction_ = makeActionBtn(stage_, 0, 0, 128, 56, UiTheme::btnSlateStyle(), "END TURN", &lblDungeonAction_);
@@ -990,7 +993,7 @@ void UiShell::selectDockSlot(uint8_t idx) {
     const CardDef* card = dungeonHand_[idx];
     if (card == nullptr) { setInspectorText("EMPTY SLOT", "No card assigned to this slot."); return; }
     const bool playable = (card->kind != CardKind::kCurse) && (availableAp_ >= card->apCost);
-    char body[144];
+    char body[160];
     std::snprintf(body, sizeof(body), "%u AP | Pow %u | Rng %u%s%s\n%s",
                   static_cast<unsigned>(card->apCost), static_cast<unsigned>(card->power),
                   static_cast<unsigned>(card->range),
@@ -1044,7 +1047,7 @@ void UiShell::execPillPulse(void* var, int32_t value) {
     auto* pill = static_cast<lv_obj_t*>(var);
     if (pill == nullptr) return;
     lv_obj_set_width(pill, static_cast<lv_coord_t>(value));
-    if (value <= 258) {
+    if (value <= 322) {
         lv_obj_set_style_border_color(pill, lv_color_hex(UiColors::kBorderBrass), LV_PART_MAIN);
         lv_obj_set_style_bg_color(pill, lv_color_hex(UiColors::kBgPanel), LV_PART_MAIN);
     }
